@@ -43,6 +43,8 @@ User Function PEDFACT()
 	Local oExcel
 	Local nDesGrupo := ""
 	Local nDescSubG := ""
+	Local lTemZAB       := .F.
+	Local cSelJer       := "SXJ.X5_DESCRI"
 	Local cArquivo    := GetTempPath()+'PEDFACT.xml'
 	PRIVATE cPerg   := "PEDFACT"   // elija el Nombre de la pregunta
 	Private cxMoeda := "Bolivianos"
@@ -50,8 +52,13 @@ User Function PEDFACT()
 
 	Pergunte(cPerg,.t.)
 
+	lTemZAB := ChkFile("ZAB")
+	If lTemZAB
+		cSelJer := "COALESCE(ZAB.ZAB_DESC, SXJ.X5_DESCRI, '')"
+	EndIf
+
 	cQuery:= " SELECT D2_EMISSAO FECHAFAC,ED_CODIGO COD_MODALIDAD,C5_MOEDA,C5_FILIAL SUCURSAL,C5_NUM PEDIDO,C5_EMISSAO FECHA,C5_CLIENTE COD_CLIENTE,C5_UNOME NOME_CLIENTE, "
-	cQuery+= " A1_REGIAO COD_REGION,A1_U_DIVI DIV_CLIENTE,SX.X5_DESCRI REGION,A1_XJERARQ COD_JERARQUIA,SXJ.X5_DESCRI JERARQUIA,C5_UNOMCLI NOME_FACTURA,C5_UNITCLI NIT, "
+	cQuery+= " A1_REGIAO COD_REGION,A1_U_DIVI DIV_CLIENTE,SX.X5_DESCRI REGION,A1_XJERARQ COD_JERARQUIA," + cSelJer + " JERARQUIA,C5_UNOMCLI NOME_FACTURA,C5_UNITCLI NIT, "
 	cQuery+= " C5_CONDPAG CONDICION,C5_TABELA LISTA,C5_VEND1 COD_VENDEDOR,A3_NOME VENDEDOR,C5_USRREG USUARIO,C5_UOBSERV OBSERVACION,D2_DOC FACTURA,D2_SERIE SERIE, "
 	cQuery+= " C5_ULOCAL COD_DEPOSITO,NNR.NNR_DESCRI DEPOSITO,C5_XDEPDES COD_DEPOSITO_DESTINO,NNR2.NNR_DESCRI DEPOSITO_DESTINO, "
 	cQuery+= " CASE C5_DOCGER WHEN '1' THEN 'FACTURA' WHEN '3' THEN 'VTA.FUTURA' END TIPO_PEDIDO, ED_DESCRIC MODALIDAD, "
@@ -199,10 +206,10 @@ User Function PEDFACT()
 	cQuery+= " D2_TES TES,D2_LOTECTL LOTE,C6_CC COD_CENTROCOSTO , CTT_DESC01 CENTROCOSTO, B1_TIPO GRUPO,B1_GRUPO SUBGRUPO "
 	cQuery+= " FROM " + RetSQLname('SC5') + " SC5 " + cxNoLock + " JOIN " + RetSQLname('SC6') + " SC6 " + cxNoLock
 	cQuery+= " ON C6_FILIAL = C5_FILIAL AND C6_NUM = C5_NUM AND SC6.D_E_L_E_T_ = ' ' AND (C6_QTDENT <= C6_QTDVEN AND C6_QTDENT > 0) "
-	cQuery+= " JOIN " + RetSQLname('SED') + " SED " + cxNoLock + " ON ED_CODIGO = C5_NATUREZ AND SED.D_E_L_E_T_ = ' ' "
-	cQuery+= " JOIN " + RetSQLname('SA1') + " SA1 " + cxNoLock + " ON A1_COD = C5_CLIENTE AND A1_LOJA = C5_LOJACLI AND SA1.D_E_L_E_T_ = ' ' AND A1_REGIAO  BETWEEN '" + MV_PAR09 + "' AND '" + MV_PAR10 + "' AND A1_XJERARQ BETWEEN '" + MV_PAR11 + "' AND '" + MV_PAR12 + "' "
-	cQuery+= " JOIN " + RetSQLname('SB1') + " SB1 " + cxNoLock + " ON B1_COD = C6_PRODUTO AND SB1.D_E_L_E_T_ = ' ' "
-	cQuery+= " JOIN " + RetSQLname('NNR') + " NNR " + cxNoLock + " ON NNR_CODIGO = C5_ULOCAL AND NNR.D_E_L_E_T_ = ' ' "
+	cQuery+= " JOIN " + RetSQLname('SED') + " SED " + cxNoLock + " ON " + fJoinFil("SED", "SED.ED_FILIAL") + " AND ED_CODIGO = C5_NATUREZ AND SED.D_E_L_E_T_ = ' ' "
+	cQuery+= " JOIN " + RetSQLname('SA1') + " SA1 " + cxNoLock + " ON " + fJoinFil("SA1", "SA1.A1_FILIAL") + " AND A1_COD = C5_CLIENTE AND A1_LOJA = C5_LOJACLI AND SA1.D_E_L_E_T_ = ' ' AND A1_REGIAO  BETWEEN '" + MV_PAR09 + "' AND '" + MV_PAR10 + "' AND A1_XJERARQ BETWEEN '" + MV_PAR11 + "' AND '" + MV_PAR12 + "' "
+	cQuery+= " JOIN " + RetSQLname('SB1') + " SB1 " + cxNoLock + " ON " + fJoinFil("SB1", "SB1.B1_FILIAL") + " AND B1_COD = C6_PRODUTO AND SB1.D_E_L_E_T_ = ' ' "
+	cQuery+= " JOIN " + RetSQLname('NNR') + " NNR " + cxNoLock + " ON " + fJoinFil("NNR", "NNR.NNR_FILIAL") + " AND NNR.NNR_CODIGO = C5_ULOCAL AND NNR.D_E_L_E_T_ = ' ' "
 	// NNR2 describe el deposito DESTINO, asi que se une por C5_XDEPDES y no
 	// por C5_ULOCAL -que es el de origen y ya lo describe NNR-. Estaba mal
 	// de antes: la columna DEPOSITO_DESTINO mostraba el nombre del deposito
@@ -211,7 +218,7 @@ User Function PEDFACT()
 	// Va como LEFT JOIN: con JOIN comun, el pedido sin deposito destino -o
 	// con uno que ya no exista en NNR- desapareceria del informe. Asi la
 	// fila se conserva y solo queda vacia la descripcion.
-	cQuery+= " LEFT JOIN " + RetSQLname('NNR') + " NNR2 " + cxNoLock + " ON NNR2.NNR_CODIGO = C5_XDEPDES AND NNR2.D_E_L_E_T_ = ' ' "
+	cQuery+= " LEFT JOIN " + RetSQLname('NNR') + " NNR2 " + cxNoLock + " ON " + fJoinFil("NNR", "NNR2.NNR_FILIAL") + " AND NNR2.NNR_CODIGO = C5_XDEPDES AND NNR2.D_E_L_E_T_ = ' ' "
 	cQuery+= " JOIN " + RetSQLname('SD2') + " SD2 " + cxNoLock + " ON D2_FILIAL = C6_FILIAL AND D2_COD = C6_PRODUTO AND C6_ITEM = D2_ITEMPV AND C6_NUM = D2_PEDIDO AND SD2.D_E_L_E_T_ =' ' AND D2_ESPECIE = 'NF' AND D2_EMISSAO BETWEEN '" + DTOS(MV_PAR05) + "' AND '" + DTOS(MV_PAR06) + "' "
 	// Remito: costo y entregas. Se enganchan por la factura (D2_DOC /
 	// D2_SERIE), que es lo que el pedido de entrega guarda en C5_XNOTAEF /
@@ -245,11 +252,13 @@ User Function PEDFACT()
 	cQuery+= "                            AND ENT.ESERIE = SD2.D2_SERIE "
 	cQuery+= "                            AND ENT.EITEM  = SD2.D2_ITEM "
 	cQuery+= "                            AND ENT.EPROD  = SD2.D2_COD "
-	cQuery+= " LEFT JOIN " + RetSQLname('CTT') + " CTT " + cxNoLock + " ON CTT_CUSTO = C6_CC AND CTT.D_E_L_E_T_ = ' ' "
-	cQuery+= " LEFT JOIN " + RetSQLname('SX5') + " SX " + cxNoLock + " ON X5_TABELA = 'A2' AND X5_CHAVE = A1_REGIAO AND SX.D_E_L_E_T_ = ' ' "
-	cQuery+= " LEFT JOIN " + RetSQLname('SA3') + " SA3 " + cxNoLock + " ON A3_COD = C5_VEND1 AND SA3.D_E_L_E_T_ = ' ' "
-	cQuery+= " LEFT JOIN " + RetSQLname('SX5') + " SXJ " + cxNoLock + " ON SXJ.X5_TABELA = 'Z2' AND SXJ.X5_CHAVE = A1_XJERARQ AND SXJ.D_E_L_E_T_ = ' ' "
-	cQuery+= " LEFT JOIN " + RetSQLname('ACY') + " ACY " + cxNoLock + " ON ACY_GRPVEN = A1_GRPVEN AND ACY.D_E_L_E_T_ = ' ' "
+	cQuery+= " LEFT JOIN " + RetSQLname('CTT') + " CTT " + cxNoLock + " ON " + fJoinFil("CTT", "CTT.CTT_FILIAL") + " AND CTT_CUSTO = C6_CC AND CTT.D_E_L_E_T_ = ' ' "
+	cQuery+= " LEFT JOIN " + RetSQLname('SX5') + " SX " + cxNoLock + " ON " + fJoinFil("SX5", "SX.X5_FILIAL") + " AND SX.X5_TABELA = 'A2' AND SX.X5_CHAVE = A1_REGIAO AND SX.D_E_L_E_T_ = ' ' "
+	cQuery+= " LEFT JOIN " + RetSQLname('SA3') + " SA3 " + cxNoLock + " ON " + fJoinFil("SA3", "SA3.A3_FILIAL") + " AND A3_COD = C5_VEND1 AND SA3.D_E_L_E_T_ = ' ' "
+	If lTemZAB
+		cQuery+= " LEFT JOIN " + RetSQLname('ZAB') + " ZAB " + cxNoLock + " ON " + fJoinFil("ZAB", "ZAB.ZAB_FILIAL") + " AND ZAB.ZAB_CODIGO = A1_XJERARQ AND ZAB.D_E_L_E_T_ = ' ' "
+	EndIf
+	cQuery+= " LEFT JOIN " + RetSQLname('SX5') + " SXJ " + cxNoLock + " ON " + fJoinFil("SX5", "SXJ.X5_FILIAL") + " AND SXJ.X5_TABELA = 'Z2' AND SXJ.X5_CHAVE = A1_XJERARQ AND SXJ.D_E_L_E_T_ = ' ' "
 	cQuery+= " WHERE SC5.D_E_L_E_T_ = ' ' AND "
 	cQuery+= " C5_NUM  BETWEEN '" + MV_PAR01 + "' AND '" + MV_PAR02 + "' AND "
 	cQuery+= " C5_EMISSAO  BETWEEN '" + DTOS(MV_PAR03) + "' AND '" + DTOS(MV_PAR04) + "' AND "
@@ -703,3 +712,25 @@ Static Function fDescLogis(cAlias, cCod)
 	EndIf
 	RestArea(aArea)
 Return cDesc
+
+
+//-----------------------------------------------------------------------------
+// fJoinFil - Devuelve la condicion SQL de filial para unir una tabla maestra
+//            con SC5.C5_FILIAL respetando el modo de compartimiento de Protheus
+//            (compartida, por empresa/unidad o exclusiva por sucursal).
+//-----------------------------------------------------------------------------
+Static Function fJoinFil(cAlias, cCampoFil)
+	Local cFilTab := AllTrim(xFilial(cAlias))
+	Local cFilSC5 := AllTrim(xFilial("SC5"))
+	Local nLenTab := Len(cFilTab)
+	Local cCond   := ""
+
+	If nLenTab == 0
+		cCond := cCampoFil + " = ' '"
+	ElseIf nLenTab == Len(cFilSC5)
+		cCond := cCampoFil + " = SC5.C5_FILIAL"
+	Else
+		cCond := cCampoFil + " = LEFT(SC5.C5_FILIAL, " + cValToChar(nLenTab) + ")"
+	EndIf
+
+Return cCond
