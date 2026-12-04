@@ -1,0 +1,163 @@
+#include "protheus.ch"
+#include "parmtype.ch"
+#include "topconn.ch"
+
+/*
+ÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜ
+±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±
+±±ÉÍÍÍÍÍÍÍÍÍÍÑÍÍÍÍÍÍÍÍÍÍËÍÍÍÍÍÍÍÑÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍËÍÍÍÍÍÍÑÍÍÍÍÍÍÍÍÍÍÍÍÍ»±±
+±±ºPE  ³M410LIOK ºAutor  ³Marco Melgar	 ºFecha ³  22/07/25 			  º±±
+±±						 EETCHEVERRY Valida lote						  ¹±±
+±±ºDesc.     ³ Ejecutado antes de la grabación de la información		  º±±
+±±ºDesc.     ³ de un Pedido de Venta		 							  º±±
+±±ÌÍÍÍÍÍÍÍÍÍÍØÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍ¹±±
+±±ºUso       ³ Totalpec	 	 	 	 	 	                              º±±
+±±ÈÍÍÍÍÍÍÍÍÍÍÏÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍÍ¼±±
+±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±±
+ßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßßß
+*/
+
+User Function M410LIOK()
+	Local aArea 	:= GetArea()
+	Local _lRet    := .T.
+	lOCAL _nLinAct := n // Linha atual em acols
+	Local _cGrupoProd := AllTrim(M->C5_XTIPO)
+	Local _cGrupoProdGrid := ""
+	Local _cSubGrupoGrid := ""
+	Local _cCodProd := ""
+	Local nPosLote := Ascan(Aheader,{|x| AllTrim(x[2]) == "C6_LOTECTL" })
+	Local nPProduto := aScan(aHeader,{|x| AllTrim(x[2])=="C6_PRODUTO"})
+	Local nPPosTes := aScan(aHeader,{|x| AllTrim(x[2])=="C6_TES"})
+	Local nPprcven   := aScan(aHeader,{|x| AllTrim(x[2])=="C6_PRCVEN"})
+	Local nPValor	 := aScan(aHeader,{|x| AllTrim(x[2])=="C6_VALOR"})
+	Local nPDescon	:= aScan(aHeader,{|x| AllTrim(x[2])=="C6_DESCONT"})
+	Local nPValdesc	:= aScan(aHeader,{|x| AllTrim(x[2])=="C6_VALDESC"})
+	Local nQtdVen  := aScan(aHeader,{|x| AllTrim(x[2]) == "C6_QTDVEN"})
+	Local nPPrUnit  := aScan(aHeader,{|x| AllTrim(x[2])=="C6_PRUNIT"})
+	Local nPosIte  := aScan(aHeader,{|x| AllTrim(x[2])=="C6_ITEM"})
+	Local nPosxItem	:= aScan(aHeader,{|x| AllTrim(x[2])=="C6_XITEM"})
+	Local lSegPed	:= FWIsInCallStack("A468RemFut")
+	Local cxPedAct := SC5->C5_NUM  ///SI FALLARA TENDRIAMOS QUE BUSCAR CON FACTURA O PASARLO A UN CAMPO PERSONALIZADO
+
+	if ! lSegPed  // si no es segundo pedido validar
+		//si la linea esta borrado para que no valide
+		If !GDDeleted(_nLinAct)
+			///si la TES mueve stock
+			// 05/11/2026 COMPRA ANTICIPADA: bloque del circuito ANTERIOR (C5_XTPED '3') anulado. El circuito nuevo es C5_XTPED '2' y no usa lote ni reservas.
+	//
+	// Nota del 03/11/2026, traida de la copia de COMPRA ANTICIPADA al unificar
+	// las dos: lo que sigue -la validacion de cuenta, centro de costo e item
+	// cuenta, y la copia de precios del 2do pedido- NO es del circuito viejo y
+	// queda intacto. Sin ese bloque se perderia el control de la regla de
+	// descuento.
+	//
+	// 09/11/2026 - Las dos carpetas tienen ahora el mismo archivo. El codigo ya
+	// era identico; solo diferian los comentarios.
+//			if GetAdvFVal("SF4","F4_ESTOQUE",xFilial("SF4")+acols[n][nPPosTes],1,"")=="S" .and. M->C5_DOCGER <> "3"
+//				///encontro posicion producto
+//				if nPProduto > 0
+//					///no valida en compra anticipada y mueve lote?
+//					cTipoPed := ""
+//
+//					if INCLUI
+//						cTipoPed = M->C5_XTPED
+//					elseif ALTERA
+//						cTipoPed = M->C5_XTPED
+//					endif
+//
+//					if ( cTipoPed == '3') .and. Rastro(acols[n][nPProduto]).and. nPosLote > 0
+//						if empty(acols[n][nPosLote])  ///lote esta vacio??
+//							alert("Favor informe un lote para el producto, Linea: " + cValtochar(n))
+//							_lRet := .F.
+//						endif
+//
+//					endif
+//
+//				endif
+//
+//			endif
+
+			if _lRet
+
+				if empty(GDFieldGet("C6_CONTA", _nLinAct)) ;
+						.or. empty(GDFieldGet("C6_CC", _nLinAct)) .or. empty(GDFieldGet("C6_ITEMCTA", _nLinAct))
+
+					MsgStop("Informe la cuenta, centro de costo o item cuenta")
+					_lRet = .f.
+
+				endif
+
+			endif
+
+		Endif
+	ENDIF
+
+	if lSegPed .AND. nPosxItem > 0 .and. nPProduto > 0
+
+		SC6->(dbSetOrder(1))
+		SC6->(dbSeek(xFilial("SC6")+cxPedAct+acols[n][nPosxItem]+acols[n][nPProduto]))
+
+		aCols[n][nPprcven] := SC6->C6_PRCVEN
+		aCols[n][nPPrUnit] := SC6->C6_PRUNIT
+		aCols[n][nPValor] := SC6->C6_VALOR
+		aCols[n][nPDescon] := SC6->C6_DESCONT
+		aCols[n][nPValdesc] := SC6->C6_VALDESC
+
+		SC6->(DbCloseArea())
+
+	endif
+
+	RestArea(aArea)
+
+		/*_cCodProd :=	GDFieldGet("C6_PRODUTO", _nLinAct)
+		If !Empty(_cGrupoProd) .and. !Empty(_cCodProd)
+			_cGrupoProdGrid := GETADVFVAL("SB1","B1_GRUPO",XFILIAL("SB1")+_cCodProd,1,"N/E")
+			_cSubGrupoGrid := obtenerSubGrupoProd(_cGrupoProdGrid)
+			if _cGrupoProdGrid != _cGrupoProd .AND. _cSubGrupoGrid != _cGrupoProd
+				MsgStop("El grupo del producto no coincide con el grupo del pedido.")
+				_lRet := .F.
+			endIf
+		Endif*/
+
+	// ---- Composicion del Precio (MIT044 Bloque 3) --------------------------
+	//
+	// Control de la Regla de Descuento estandar (ACO/ACP).
+	//
+	// El descuento por producto lo asigna el estandar POR PROGRAMA sobre el
+	// precio ya compuesto, y al asignarse por programa NO dispara el X3_VALID
+	// del campo: la validacion del descuento manual no lo ve. Este es el unico
+	// lugar donde los DOS numeros estan disponibles a la vez.
+	//
+	// Si la combinacion en cascada de los dos supera MV_XMAXDES, U_PrRegla()
+	// anula el descuento de la regla -C6_DESCONT y C6_VALDESC en cero- y avisa.
+	// Devuelve siempre .T.: corrige la linea, no la rechaza.
+	//
+	// Con MV_XPRCCOM en N no hace nada.
+	// -----------------------------------------------------------------------
+	If _lRet .And. FindFunction("U_PrRegla")
+		U_PrRegla()
+	EndIf
+
+Return _lRet
+
+static function obtenerSubGrupoProd(_cGrupoProdGrid)
+	Local aArea := GetArea()
+	Local cGrupoProd := ""
+	Local cQuery := ""
+
+	cQuery := "SELECT BM_GRUREL FROM SBM010 WHERE BM_GRUPO = '" + _cGrupoProdGrid + "' AND D_E_L_E_T_ = ''"
+
+	If Select("QRY_AUX") > 0
+		QRY_AUX->(DbCloseArea())
+	EndIf
+
+	TCQuery cQuery NEW ALIAS "QRY_AUX"
+
+	IF !Empty(QRY_AUX->BM_GRUREL)
+		cGrupoProd := QRY_AUX->BM_GRUREL
+		cGrupoProd := AllTrim(cGrupoProd)
+		QRY_AUX->(DbCloseArea())
+	EndIf
+
+	RestArea(aArea)
+Return cGrupoProd
