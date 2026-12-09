@@ -56,6 +56,23 @@
 #DEFINE FLR_MARGEN   10      // respiro a los costados
 
 //-----------------------------------------------------------------------------
+// EL ESTADO DEL PIE. SON STATIC DE FUENTE, NO Public.
+//
+// Una Public queda viva en el ambiente para TODO el resto de la sesion: la ve
+// cualquier rutina, cualquiera la puede pisar, y choca con el fuente que
+// manana use el mismo nombre. Como estas tres solo se usan ACA, van como
+// Static de fuente: existen igual entre llamada y llamada, pero no salen de
+// este .prw. El total del pie entra por U_FlRodTt, que es la unica puerta.
+//
+// OJO: a una Static NO se le puede preguntar con Type(). Type() macro-compila
+// la expresion y el macro no ve ni los LOCAL ni las STATIC: devolveria 'U'
+// siempre. Se usa ValType(), igual que con los LOCAL (ver OJO B en FlRdSay).
+//-----------------------------------------------------------------------------
+Static nxTotPie := 0         // total del pie (el '='), lo deja U_FlRodTt
+Static oxSayFle := Nil       // el TSay del importe del flete
+Static oxSayTBs := Nil       // el TSay del total en bolivianos
+
+//-----------------------------------------------------------------------------
 // U_FlRodap - Repinta el importe del flete en el pie.
 //
 // Lo llama MT410ROD en CADA recalculo del rodape. No calcula nada: el valor
@@ -63,8 +80,32 @@
 //-----------------------------------------------------------------------------
 User Function FlRodap()
 
-	If Type('oSayFlRod') == 'O'
-		oSayFlRod:Refresh()
+	If ValType(oxSayFle) == 'O'
+		oxSayFle:Refresh()
+	EndIf
+
+	If ValType(oxSayTBs) == 'O'
+		oxSayTBs:Refresh()
+	EndIf
+
+Return .T.
+
+//-----------------------------------------------------------------------------
+// U_FlRodTt - Recibe el total del pie.
+//
+// El '=' del pie -lo que se cobra, con el flete adentro- es un PARAMETRO de
+// Ma410Rodap (MATN410:52), o sea una variable local del estandar: no hay
+// ninguna publica de donde leerlo. El unico lugar donde ese numero esta a la
+// mano es PARAMIXB[5] del PE, y de ahi lo manda MT410ROD.
+//
+// Lo guarda en la Static del fuente para que FlRdTBs lo use al repintar.
+//-----------------------------------------------------------------------------
+User Function FlRodTt(nxVal)
+
+	If ValType(nxVal) == 'N'
+		nxTotPie := nxVal
+	Else
+		nxTotPie := 0
 	EndIf
 
 Return .T.
@@ -77,10 +118,11 @@ Return .T.
 //-----------------------------------------------------------------------------
 User Function FlRodCr()
 
-	Local oxDlg := Nil
-	Local axPos := {}
-	Local nxRow := 0
-	Local nxCol := 0
+	Local oxDlg  := Nil
+	Local axPos  := {}
+	Local nxRow  := 0
+	Local nxCol  := 0
+	Local nxRow2 := 0
 
 	oxDlg := FlRdDlg()
 
@@ -100,19 +142,38 @@ User Function FlRodCr()
 		Return .F.
 	EndIf
 
-	nxRow := axPos[1]
-	nxCol := axPos[2]
+	nxRow  := axPos[1]
+	nxCol  := axPos[2]
+	nxRow2 := IIf(Len(axPos) >= 3, axPos[3], 0)
 
-	Public oSayFlRod := Nil
+	oxSayFle := Nil
+	oxSayTBs := Nil
 
 	TSay():New(nxRow + 1, nxCol, {|| 'Flete' }, oxDlg, , , .F., .F., .F., .T., , , FLR_LBL, 07)
 
-	oSayFlRod := TSay():New(nxRow + 1, nxCol + FLR_LBL, ;
+	oxSayFle := TSay():New(nxRow + 1, nxCol + FLR_LBL, ;
 		{|| Transform(FlRdVal(), PesqPict('SC5', 'C5_FRETE')) }, ;
 		oxDlg, , , .F., .F., .F., .T., , , FLR_ANCHO, 07, , , , , , .T.)
 
 	FlRdLog('Flete creado en el pie: fila ' + cValToChar(nxRow) + ;
 	        ', columna ' + cValToChar(nxCol))
+
+	// El TOTAL EN BOLIVIANOS, justo debajo del flete. Ver FlRdTBs.
+	// Si FlRdPos no dio tercera fila es porque la de abajo esta ocupada en
+	// esa columna: antes que pisar un dato del pie, no se dibuja.
+	If nxRow2 > nxRow
+
+		TSay():New(nxRow2 + 1, nxCol, {|| 'Total Bs' }, oxDlg, , , .F., .F., .F., .T., , , FLR_LBL, 07)
+
+		oxSayTBs := TSay():New(nxRow2 + 1, nxCol + FLR_LBL, ;
+			{|| Transform(FlRdTBs(), PesqPict('SC5', 'C5_FRETE')) }, ;
+			oxDlg, , , .F., .F., .F., .T., , , FLR_ANCHO, 07, , , , , , .T.)
+
+		FlRdLog('Total Bs creado en el pie: fila ' + cValToChar(nxRow2) + ;
+		        ', columna ' + cValToChar(nxCol))
+	Else
+		FlRdLog('No hay lugar en la fila de abajo: el pie va sin Total Bs.')
+	EndIf
 
 Return .T.
 
@@ -308,8 +369,8 @@ Return oxDlg
 // FlRdYa - El flete YA esta dibujado en ESTE dialogo ?
 //
 // Se busca el objeto que guardamos DENTRO de los controles del dialogo actual,
-// por identidad. No alcanza con preguntar si la Public tiene un objeto: al
-// abrir un segundo pedido esa Public todavia apunta al control del dialogo
+// por identidad. No alcanza con preguntar si la Static tiene un objeto: al
+// abrir un segundo pedido esa Static todavia apunta al control del dialogo
 // anterior, y el pie nuevo quedaria sin flete.
 //
 // Tampoco sirve comparar posiciones: una vez creados los dos TSay, el hueco
@@ -320,7 +381,7 @@ Static Function FlRdYa(oxDlg)
 	Local axCtrl := {}
 	Local nxI    := 0
 
-	If ValType(oxDlg) != 'O' .Or. Type('oSayFlRod') != 'O'
+	If ValType(oxDlg) != 'O' .Or. ValType(oxSayFle) != 'O'
 		Return .F.
 	EndIf
 
@@ -331,7 +392,7 @@ Static Function FlRdYa(oxDlg)
 	EndIf
 
 	For nxI := 1 To Len(axCtrl)
-		If ValType(axCtrl[nxI]) == 'O' .And. axCtrl[nxI] == oSayFlRod
+		If ValType(axCtrl[nxI]) == 'O' .And. axCtrl[nxI] == oxSayFle
 			Return .T.
 		EndIf
 	Next nxI
@@ -443,8 +504,143 @@ Static Function FlRdPos(oxDlg)
 		Return {}
 	EndIf
 
+	// La fila de ABAJO -la del '='- sirve para el Total Bs, pero SOLO si en
+	// esa misma columna no hay ningun control: no se pisa nada del pie.
+	If nxRow2 > nxRow1 .And. FlRdLib(oxDlg, nxRow2, nxPos, nxNec)
+		// Conversion a unidades AdvPL: es LA CLAVE de todo esto (ver OJO 2)
+		Return { Int(nxRow1 / FLR_ESC), Int(nxPos / FLR_ESC) + FLR_MARGEN, ;
+		         Int(nxRow2 / FLR_ESC) }
+	EndIf
+
 	// Conversion a unidades AdvPL: es LA CLAVE de todo esto (ver OJO 2)
 Return { Int(nxRow1 / FLR_ESC), Int(nxPos / FLR_ESC) + FLR_MARGEN }
+
+//-----------------------------------------------------------------------------
+// FlRdTBs - EL TOTAL DEL PEDIDO EN BOLIVIANOS, con la cuenta de la FACTURA.
+//
+// POR QUE NO ALCANZA CON MULTIPLICAR EL TOTAL POR LA TASA
+//
+// El SIAT valida cada item asi:   subtotal = cantidad x precio unitario
+// y el precio unitario viaja con 2 DECIMALES. Por eso MSD2460, al facturar,
+// redondea el unitario a 2 y rehace el subtotal con ESE precio.
+//
+// El redondeo entonces NO pasa en el total, pasa en el UNITARIO, y la
+// diferencia se multiplica por la cantidad:
+//
+//     20,65 x 12,07 = 249,2455  ->  249,25     (medio centavo arriba)
+//     249,25 x 40   = 9.970,00                 (0,18 mas que 9.969,82)
+//
+// Asi que se calcula el DELTA renglon por renglon y se le suma al total
+// convertido. Lo que no es mercaderia -seguro, gastos, descuento de cabecera-
+// sigue el camino de siempre: el delta solo corrige lo que la factura rehace.
+//
+//     Total Bs = Round(total del pie x tasa, 2) + delta
+//
+// LA TASA ES LA DEL PEDIDO (M->C5_TXMOEDA), no la del dia. Es la misma que
+// usa la facturacion, y es la que hace que este numero coincida DESPUES con
+// la factura, el titulo y el asiento. Un pedido viejo que se factura hoy se
+// cobra a la tasa con que se vendio.
+//
+// Pedido en bolivianos -moneda 1- o sin tasa: se devuelve el total tal cual,
+// que ya esta en bolivianos.
+//
+// Es el MISMO numero que imprime PEDVEN en 'TOTAL PEDIDO Bs.'.
+//-----------------------------------------------------------------------------
+Static Function FlRdTBs()
+
+	Local nxTasa   := 0
+	Local nxMoeda  := 1
+	Local nxTot    := 0
+	Local nxDelta  := 0
+	Local nxPosPrc := 0
+	Local nxPosQtd := 0
+	Local nxPrcBs  := 0
+	Local nxQtd    := 0
+	Local nxUsado  := 0
+	Local nxI      := 0
+
+	nxTot := nxTotPie
+
+	If Type('M->C5_MOEDA') == 'N'
+		nxMoeda := M->C5_MOEDA
+	EndIf
+
+	If Type('M->C5_TXMOEDA') == 'N'
+		nxTasa := M->C5_TXMOEDA
+	EndIf
+
+	If nxMoeda == 1 .Or. nxTasa <= 0
+		Return nxTot
+	EndIf
+
+	If Type('aCols') == 'A' .And. Type('aHeader') == 'A'
+
+		nxPosPrc := aScan(aHeader, {|x| AllTrim(x[2]) == 'C6_PRCVEN'})
+		nxPosQtd := aScan(aHeader, {|x| AllTrim(x[2]) == 'C6_QTDVEN'})
+		nxUsado  := Len(aHeader) + 1
+
+		If nxPosPrc > 0 .And. nxPosQtd > 0
+
+			For nxI := 1 To Len(aCols)
+
+				// Linea borrada: el flag del final de aCols
+				If Len(aCols[nxI]) >= nxUsado .And. ;
+				   ValType(aCols[nxI][nxUsado]) == 'L' .And. aCols[nxI][nxUsado]
+					Loop
+				EndIf
+
+				If nxPosPrc > Len(aCols[nxI]) .Or. nxPosQtd > Len(aCols[nxI])
+					Loop
+				EndIf
+
+				nxQtd   := aCols[nxI][nxPosQtd]
+				nxPrcBs := aCols[nxI][nxPosPrc] * nxTasa
+
+				// Se redondea el delta de CADA renglon: asi el ruido del punto
+				// flotante no se arrastra de un renglon al siguiente.
+				nxDelta += Round(Round(Round(nxPrcBs, 2) * nxQtd, 2) - ;
+				                 Round(nxPrcBs * nxQtd, 2), 2)
+
+			Next nxI
+
+		EndIf
+
+	EndIf
+
+Return Round(Round(nxTot * nxTasa, 2) + nxDelta, 2)
+
+//-----------------------------------------------------------------------------
+// FlRdLib - El tramo [nxIni, nxIni + nxAnc] de la fila nxFila esta libre ?
+//
+// Todo en PIXELES REALES, que es como vienen las propiedades de los controles.
+//-----------------------------------------------------------------------------
+Static Function FlRdLib(oxDlg, nxFila, nxIni, nxAnc)
+
+	Local axCtrl := {}
+	Local nxI    := 0
+	Local oxCtrl
+
+	If ValType(oxDlg) != 'O'
+		Return .F.
+	EndIf
+
+	axCtrl := oxDlg:aControls
+
+	If ValType(axCtrl) != 'A'
+		Return .F.
+	EndIf
+
+	For nxI := 1 To Len(axCtrl)
+		oxCtrl := axCtrl[nxI]
+		If FlRdSay(oxCtrl) .And. oxCtrl:nTop == nxFila
+			If oxCtrl:nLeft < nxIni + nxAnc .And. ;
+			   oxCtrl:nLeft + oxCtrl:nWidth > nxIni
+				Return .F.
+			EndIf
+		EndIf
+	Next nxI
+
+Return .T.
 
 //-----------------------------------------------------------------------------
 // FlRdSay - El control es un TSay ?

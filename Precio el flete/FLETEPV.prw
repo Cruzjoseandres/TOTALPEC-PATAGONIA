@@ -28,8 +28,10 @@
 ===          =              manual y recalcula.                           ===
 ===          = U_FlTarif()  Tarifa de la Z21 para camion+ruta+distancia.  ===
 ===          = U_FlPeso()   Peso de una linea.                            ===
-===          = MV_XFLEMOD decide por que peso se cobra: "1" el real,      ===
-===          = "2" el tope del camion. Ver la seccion 3b de FlRecCab().   ===
+===          = C5_XFLEMOD decide por que peso se cobra: "1" el real,      ===
+===          = "2" el tope del camion. Es un campo del PEDIDO: nace       ===
+===          = en "2" y se cambia mientras se carga. No hay parametro:     ===
+===          = ver FlModo() y la seccion 3b de FlRecCab().                 ===
 ===          = C5_TPFRETE se marca en "C" (MV_XFLETPO): sin eso el        ===
 ===          = estandar NO pasa el flete a F2_FRETE. Ver FlTpFre().       ===
 ===          = El flete del PIE del pedido vive aparte, en FLRODAP.prw +  ===
@@ -76,7 +78,7 @@ Static cxAviPed := ""
 Static cxAviTar := ""
 
 // FACTOR DEL MODO DE COBRO. Vale 1 cuando el flete se cobra por el peso real,
-// que es como nacio el desarrollo. Con MV_XFLEMOD en "2" -camion completo- pasa
+// que es como nacio el desarrollo. Con C5_XFLEMOD en "2" -camion completo- pasa
 // a ser tope_del_camion / peso_real, y es lo que convierte el flete de cada
 // linea en su PARTE del viaje en vez de su peso por la tarifa.
 //
@@ -136,15 +138,6 @@ User Function FletePV()
 		         IIf(cxPar == "S", "  (flete ACTIVO)", "  (flete apagado)") + CRLF
 	EndIf
 
-	cxPar := AllTrim(SuperGetMV("MV_XFLEMOD", .F., "***"))
-	If cxPar == "***"
-		cxTxt += "MV_XFLEMOD      : NO EXISTE. Se cobra por peso real." + CRLF
-	Else
-		cxTxt += "MV_XFLEMOD      : " + cxPar + ;
-		         IIf(cxPar == "2", "  (se cobra el TOPE del camion)", ;
-		                           "  (se cobra el peso real)") + CRLF
-	EndIf
-
 	cxPar := AllTrim(SuperGetMV("MV_XFLETPO", .F., "***"))
 	If cxPar == "***"
 		cxTxt += "MV_XFLETPO      : NO EXISTE. Se usa C (CIF)." + CRLF
@@ -200,7 +193,7 @@ User Function FletePV()
 		// HUECOS. Un peso que cae entre dos rangos no encuentra camion, el
 		// pedido se queda con el que tenga -que puede ser mucho mas chico- y
 		// ahi el flete sale de una tarifa que no corresponde. Peor todavia con
-		// MV_XFLEMOD en 2: el tope de ese camion chico queda POR DEBAJO del
+		// C5_XFLEMOD en 2: el tope de ese camion chico queda POR DEBAJO del
 		// peso real, no se aplica, y el modo "camion completo" parece roto
 		// cuando en realidad le falta el maestro.
 		aSort(axZad,,, { |x, y| x[2] < y[2] })
@@ -299,7 +292,10 @@ User Function FletePV()
 	cxTxt += "  C5_XDISTFL  tam " + cValToChar(FlTam("C5_XDISTFL")) + CRLF
 	cxTxt += "  C6_XPESO    tam " + cValToChar(FlTam("C6_XPESO"))   + CRLF
 	cxTxt += "  C6_XVLFRE   tam " + cValToChar(FlTam("C6_XVLFRE"))  + CRLF
-	cxTxt += "  C5_XCAMMAN  tam " + cValToChar(FlTam("C5_XCAMMAN")) + CRLF + CRLF
+	cxTxt += "  C5_XCAMMAN  tam " + cValToChar(FlTam("C5_XCAMMAN")) + CRLF
+	cxTxt += "  C5_XFLEMOD  tam " + cValToChar(FlTam("C5_XFLEMOD")) + ;
+	         IIf(FlTam("C5_XFLEMOD") == 0, "  (NO EXISTE: se cobra por peso real)", ;
+	                                       "  (modo de cobro del pedido)") + CRLF + CRLF
 
 	// ---- 6) Productos sin peso ----
 	//
@@ -375,10 +371,10 @@ User Function FlDicc()
 	If !MsgYesNo("Se va a dejar el diccionario del flete como corresponde:" + cxEnter + cxEnter + ;
 	             "   - parametro MV_XFLECOM, en N si no existe" + cxEnter + ;
 	             "   - parametro MV_XFLETPO, en C si no existe" + cxEnter + ;
-	             "   - parametro MV_XFLEMOD, en 1 si no existe" + cxEnter + ;
-	             "   - 7 validaciones de cabecera (3 X3_VALID y 4 X3_VLDUSER)" + cxEnter + ;
+	             "   - campo C5_XFLEMOD: combo, default 2 (camion) y recalculo" + cxEnter + ;
+	             "   - 8 validaciones de cabecera (4 X3_VALID y 4 X3_VLDUSER)" + cxEnter + ;
 	             "   - 3 validaciones mas en la grilla, ENCADENADAS" + cxEnter + ;
-	             "   - 6 X3_WHEN (el camion queda editable solo al INCLUIR)" + cxEnter + ;
+	             "   - 7 X3_WHEN (camion y modo de cobro, solo al INCLUIR)" + cxEnter + ;
 	             "   - los textos de C5_XRUTAFL: Local Entreg" + cxEnter + ;
 	             "   - BAJA de 8 disparadores de cabecera de la primera version" + cxEnter + ;
 	             "   - ALTA de 4 disparadores en el item" + cxEnter + cxEnter + ;
@@ -505,26 +501,6 @@ Static Function FlDicPar()
 	dbSelectArea("SX6")
 	SX6->(dbSetOrder(1))
 
-	If !SX6->(dbSeek(PadR("", Len(SX6->X6_FIL)) + PadR("MV_XFLEMOD", Len(SX6->X6_VAR))))
-
-		RecLock("SX6", .T.)
-		FlPut("SX6", "X6_FIL"    , "")
-		FlPut("SX6", "X6_VAR"    , "MV_XFLEMOD")
-		FlPut("SX6", "X6_TIPO"   , "C")
-		FlPut("SX6", "X6_DESCRIC", "Flete: 1=por peso real  2=por el tope del camion")
-		FlPut("SX6", "X6_DSCSPA" , "Flete: 1=por peso real  2=por el tope del camion")
-		FlPut("SX6", "X6_DSCENG" , "Freight: 1=actual weight  2=truck capacity")
-		FlPut("SX6", "X6_CONTEUD", "1")
-		FlPut("SX6", "X6_CONTSPA", "1")
-		FlPut("SX6", "X6_CONTENG", "1")
-		FlPut("SX6", "X6_PROPRI" , "U")
-		SX6->(MsUnlock())
-
-		FlLog("MV_XFLEMOD creado en 1 (por peso real).")
-		nxRet++
-
-	EndIf
-
 	If !SX6->(dbSeek(PadR("", Len(SX6->X6_FIL)) + PadR("MV_XFLETPO", Len(SX6->X6_VAR))))
 
 		RecLock("SX6", .T.)
@@ -597,6 +573,18 @@ Static Function FlDicVal()
 	AAdd(axVal, {"C5_LOJAENT", "X3_VLDUSER" , "U_FlCliEn()"                                     , "U_FlCliEn"})
 	AAdd(axVal, {"C5_XRECALM", "X3_VLDUSER" , "U_FlRecal()"                                     , "U_FlRecal"})
 
+	// EL MODO DE COBRO. El X3_VALID es el mismo recalculo que la ruta y la
+	// distancia: cambiar el modo rehace las lineas y la cabecera en el acto.
+	//
+	// El X3_RELACAO en "2" es el POR DEFECTO: MATA410 inicializa la cabecera
+	// con esa expresion al incluir, asi que todo pedido nuevo nace en camion
+	// completo. El combo es lo que impide que alguien grabe cualquier otra cosa.
+	AAdd(axVal, {"C5_XFLEMOD", "X3_VALID"   , "U_FlRecal()"                           , "U_FlRecal"})
+	AAdd(axVal, {"C5_XFLEMOD", "X3_RELACAO" , '"2"'                                   , NIL})
+	AAdd(axVal, {"C5_XFLEMOD", "X3_CBOX"    , "1=Por peso real;2=Por camion completo" , NIL})
+	AAdd(axVal, {"C5_XFLEMOD", "X3_CBOXSPA" , "1=Por peso real;2=Por camion completo" , NIL})
+	AAdd(axVal, {"C5_XFLEMOD", "X3_CBOXENG" , "1=Actual weight;2=Full truck"          , NIL})
+
 	For nxI := 1 To Len(axVal)
 		nxRet += FlDicCpo(axVal[nxI][1], axVal[nxI][2], axVal[nxI][3], axVal[nxI][4])
 	Next nxI
@@ -658,6 +646,7 @@ Static Function FlDicWhe()
 	Local nxI   := 0
 
 	AAdd(axWhe, {"C5_XCAMION", "INCLUI"})
+	AAdd(axWhe, {"C5_XFLEMOD", "INCLUI"})
 	AAdd(axWhe, {"C5_XRUTAFL", ""})
 	AAdd(axWhe, {"C5_XDISTFL", ""})
 	AAdd(axWhe, {"C5_XFRETE" , ".F."})
@@ -1301,12 +1290,16 @@ Static Function FlRecCab(nxLinInv, nxLinMem, cxPrdMem, nxQtdMem)
 	// ---------------------------------------------------------------------
 	// 3b) POR QUE PESO SE COBRA: el real o el del camion entero
 	//
-	// MV_XFLEMOD = "1"  por el peso de los productos. Es como nacio el
-	//                   desarrollo y sigue siendo el valor por defecto.
+	// C5_XFLEMOD = "1"  por el peso de los productos. Es como nacio el
+	//                   desarrollo, y ahora se elige pedido por pedido.
 	//
-	// MV_XFLEMOD = "2"  por el TOPE del camion. Un pedido de 2.000 kg que cae
-	//                   en el camion de 1.000 a 3.000 paga 3.000 x tarifa y no
-	//                   2.000 x tarifa: se cobra el viaje, no la carga.
+	// C5_XFLEMOD = "2"  por el TOPE del camion, y es el valor con que nace el
+	//                   campo. Un pedido de 2.000 kg que cae en el camion de
+	//                   1.000 a 3.000 paga 3.000 x tarifa y no 2.000 x tarifa:
+	//                   se cobra el viaje, no la carga.
+	//
+	// Campo vacio -pedido grabado antes de que el campo existiera- se trata
+	// como "2". Si el campo no esta en el diccionario, "1". Ver FlModo().
 	//
 	// SOLO SE APLICA SI EL TOPE ES MAYOR QUE EL PESO REAL. Si el pedido se
 	// paso del camion mas grande -el caso que U_FlCamio resuelve devolviendo
@@ -1874,7 +1867,7 @@ Return Round(U_FlPeso(cxProd, nxQtd) * nxTar * FlFactor(), FlDec("C6_XVLFRE", 2)
 // nunca cobra de menos, y el aviso sigue saliendo para que carguen los rangos
 // que faltan.
 //
-// Para el modo "camion completo" (MV_XFLEMOD = 2) esto es ademas lo que hace
+// Para el modo "camion completo" (C5_XFLEMOD = 2) esto es ademas lo que hace
 // que el parametro funcione: con el camion chico el tope quedaba POR DEBAJO
 // del peso real y el modo no se aplicaba nunca.
 //
@@ -1969,18 +1962,38 @@ User Function FlCamio(nxPeso, lxTope, nxMayor, lxHueco)
 Return cxRet
 
 //-----------------------------------------------------------------------------
-// FlModo - Como se cobra el flete: "1" por el peso real, "2" por el tope del
-// camion.
+// FlModo - Como se cobra el flete: "1" por el peso real de los productos, "2"
+// por el tope del camion.
 //
-// Se lee por defecto en "1": un ambiente donde el parametro todavia no existe
-// se comporta exactamente como antes de este cambio. Cualquier valor que no sea
-// "2" cae en "1", que es el caso dudoso del lado de no cobrar de mas.
+// LO DECIDE EL CAMPO C5_XFLEMOD DEL PEDIDO, que nace en "2" por su X3_RELACAO.
+// Vale para los dos caminos de alta: A410Inclui inicializa los memvar con los
+// inicializadores del diccionario -RegToMemory("SC5", .T., .F.), mata410.prx
+// linea 1085-, y por ahi entran tanto la pantalla como el ExecAuto. El vendedor
+// lo puede pasar a "1" mientras carga y el X3_VALID rehace todo.
+//
+// EL VACIO SON DOS CASOS DISTINTOS Y SE RESUELVEN AL REVES:
+//
+//   El campo NO ESTA en el diccionario  ->  "1". La instalacion quedo a medio
+//   camino -RPO subido sin correr U_InsPrFl-, y ahi lo correcto es comportarse
+//   como antes de este cambio y no cobrarle a nadie el viaje completo sin que
+//   nadie lo haya elegido.
+//
+//   El campo ESTA y viene VACIO  ->  "2". Es un pedido grabado antes de que el
+//   campo existiera; al recalcularlo se le aplica la regla del negocio, que es
+//   cobrar el viaje.
+//
+// NO HAY PARAMETRO. MV_XFLEMOD existio en la primera version de este cambio y
+// se saco: con el campo inicializado por el diccionario no se leia nunca, y un
+// parametro que no decide nada es un parametro que alguien va a mover creyendo
+// que si. El interruptor general sigue siendo MV_XFLECOM.
 //-----------------------------------------------------------------------------
 Static Function FlModo()
 
-	Local cxVal := AllTrim(SuperGetMV("MV_XFLEMOD", .F., "1"))
+	If Type("M->C5_XFLEMOD") == "U"
+		Return "1"
+	EndIf
 
-Return IIf(cxVal == "2", "2", "1")
+Return IIf(AllTrim(M->C5_XFLEMOD) == "1", "1", "2")
 
 //-----------------------------------------------------------------------------
 // FlTopeCa - Hasta cuanto carga un tipo de camion: su ZAD_PESOFI.
@@ -2117,6 +2130,39 @@ Static Function FlActiv()
 	// otras rutinas -presupuesto, punto de venta, contratos, integraciones- y
 	// el flete por peso esta definido para el pedido y nada mas.
 	If !FWIsInCallStack("MATA410")
+		Return .F.
+	EndIf
+
+	// PEDIDO ANTERIOR AL PASE: NO SE LE TOCA NADA.
+	//
+	// Hasta este desarrollo el flete de TOTALPEC lo cobraba el punto de entrada
+	// M410AGRV, que lo metia ADENTRO del precio del item -C6_PRUNIT, C6_PRCVEN,
+	// C6_VALOR- y dejaba C5_FRETE en cero. Esos pedidos ya tienen el flete
+	// cobrado y se facturan bien tal como estan grabados.
+	//
+	// Si este motor los recalculara les pondria el flete OTRA VEZ, ahora en
+	// C5_FRETE, y el cliente lo pagaria dos veces: una adentro del precio y una
+	// aparte en la factura.
+	//
+	// EL DISCRIMINADOR ES C5_XFLEMOD VACIO, y es confiable: el campo nace en "2"
+	// por su X3_RELACAO, y A410Inclui aplica los inicializadores en los DOS
+	// caminos de alta -pantalla y ExecAuto-. Un pedido con el campo vacio solo
+	// puede ser uno grabado antes de que el campo existiera.
+	//
+	// Se exige ademas que NO sea un alta: si alguna vez un camino de alta no
+	// aplicara el X3_RELACAO, el pedido nuevo tiene que calcular flete igual, y
+	// de COMO cobrarlo se encarga FlModo.
+	//
+	// TAMBIEN APAGA LA COPIA DE UN PEDIDO VIEJO -A410COPIA trae los campos del
+	// original, el modo entre ellos- y esta bien que lo haga: los precios que
+	// copia ya traen el flete adentro.
+	//
+	// ES PERMANENTE PARA ESE PEDIDO. El campo tiene X3_WHEN = INCLUI, asi que ya
+	// no se puede editar. Para habilitarle el flete nuevo a un pedido viejo hay
+	// que sellarle el campo desde afuera, y antes sacarle el flete que tiene
+	// metido adentro del precio.
+	If Type("M->C5_XFLEMOD") == "C" .And. Empty(AllTrim(M->C5_XFLEMOD)) .And. ;
+	   !(Type("INCLUI") == "L" .And. INCLUI)
 		Return .F.
 	EndIf
 

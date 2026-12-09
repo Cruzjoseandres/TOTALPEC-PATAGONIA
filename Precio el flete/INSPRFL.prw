@@ -24,7 +24,7 @@
 ===          =   SE4  E4_XPERC E4_XTIPO                                   ===
 ===          =   SC5  C5_XCAMION C5_XRUTAFL C5_XDISTFL C5_XCAMMAN         ===
 ===          =        C5_XCANAL C5_XJERARQ C5_XCATCR C5_XCONDPG           ===
-===          =        C5_XDETPRC                                          ===
+===          =        C5_XDETPRC C5_XFLEMOD                               ===
 ===          =   SC6  C6_XPESO C6_XVLFRE                                  ===
 ===          =                                                            ===
 ===          = PARAMETROS                                                 ===
@@ -786,6 +786,22 @@ Static Function CriaStd()
 	                   "1=Truck chosen manually, do not recalculate by weight", ;
 	                   "", "", "", ;
 	                   "A1_MSBLQL|B1_MSBLQL", "V", "")
+
+	// COMO SE COBRA EL FLETE EN ESTE PEDIDO. "1" por el peso real de los
+	// productos, "2" por el tope del camion -se cobra el viaje y no la carga-.
+	//
+	// Nace en "2" por el X3_RELACAO que escribe U_FlDicc, y el vendedor lo puede
+	// cambiar MIENTRAS CARGA el pedido: el X3_VALID llama a U_FlRecal, que rehace
+	// todas las lineas y la cabecera, no solo la ultima.
+	//
+	// No hay parametro detras: el X3_RELACAO del diccionario es el unico default,
+	// y lo aplican los dos caminos de alta -pantalla y ExecAuto-. Ver FlModo().
+	nxCria += CriaCpoX("SC5", "C5_XFLEMOD", "C",  1, 0, ;
+	                   "Cobro Flete", "Freight Mode", ;
+	                   "Como se cobra el flete: 1=por peso real  2=por camion completo", ;
+	                   "Freight charge: 1=actual weight  2=full truck", ;
+	                   "", "", "", ;
+	                   "A1_MSBLQL|B1_MSBLQL", "A", "")
 
 	// ---- SC5 - Cabecera del Pedido: trazabilidad de la composicion ----
 	//

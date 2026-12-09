@@ -208,45 +208,44 @@ User Function M460FIM()
 	// EL TITULO (SE1) Y F2_VALFAT QUEDAN CON EL IMPORTE VIEJO.
 	//
 	// Los titulos se crean en a468nDupl, llamada desde a468nGravF2
-	// (mata468n.prx:3825), y ESTE punto de entrada dispara DESPUES, en la
-	// 3011, ya de vuelta en a468nGera. O sea que cuando yo corrijo la SF2,
-	// los titulos YA EXISTEN con el importe de antes.
+	// (mata468n.prx:3825), y ESTE punto de entrada dispara DESPUES. O sea que
+	// cuando yo corrijo la SF2, los titulos YA EXISTEN con el importe de antes.
 	//
-	// Y no alcanza con tocar el arreglo de vencimientos desde MT468VCT: para
-	// la ultima cuota el estandar hace nValor := nValTot - nTotDup
-	// (mata468n.prx:6117), o sea que el TOTAL queda clavado al parametro con
-	// que se llamo a la funcion. Desde alla solo se puede repartir entre
-	// cuotas, no cambiar la suma.
+	// Y no alcanza con tocar el arreglo de vencimientos desde MT468VCT: para la
+	// ultima cuota el estandar hace nValor := nValTot - nTotDup
+	// (mata468n.prx:6117), o sea que el TOTAL queda clavado al parametro con que
+	// se llamo a la funcion. Desde alla solo se puede repartir entre cuotas, no
+	// cambiar la suma.
 	//
-	// DOS CAMINOS, Y CADA UNO LO ARREGLA UNA SOLA VEZ:
+	// 07/12/2026 - SE CORRIGE SIEMPRE ACA.   ***LEER ANTES DE TOCAR***
 	//
-	//   factdire  declara _aM460Dlt antes de facturar. Entonces aca solo se
-	//             PUBLICA el delta y el que corrige es factdire, al final,
-	//             con su CuadraTit(). Asi quedo desde el 30/07/2026 y asi
-	//             sigue: no se toca lo que ya esta probado en produccion.
+	// Hasta hoy, si existia _aM460Dlt (la declara factdire), esto solo PUBLICABA
+	// el delta y confiaba en que factdire lo aplicara al final, en ajustarSE1().
+	// Esa confianza estaba mal puesta. Se reviso la base: D2_UDESC esta VACIO en
+	// las ultimas 10 facturas, y ese campo lo llena ajustarD2_UDESC(), la linea
+	// siguiente a ajustarSE1() en factdire. Si no se lleno, ninguna de las dos
+	// corrio. De ahi que el titulo viniera descuadrado desde septiembre:
 	//
-	//   el resto  Facturaciones (MATA460 / MATA468N) no declara nada, asi que
-	//             nadie iba a corregir: el titulo salia por centavos menos que
-	//             la factura. Ahi corrige ESTE fuente, abajo.
+	//     F2_VALBRUT 12.384,00   contra   F2_VALFAT y E1_VALOR 12.383,82
 	//
-	// El If de siempre es lo que separa los dos casos. No se puede corregir en
-	// los dos o el delta se aplicaria dos veces.
+	// Asi que ya no se delega. Se corrige aca, que es el unico lugar del que se
+	// sabe que SI corre: la cabecera queda bien, y eso esta verificado contra la
+	// base (F2_VALMERC 9.970 donde el estandar habia dejado 9.969,82).
+	//
+	// NO SE APLICA DOS VECES: al no publicar nada en _aM460Dlt, el aScan() de
+	// CuadraTit() de factdire no encuentra la factura y sale sin tocar nada.
+	// factdire queda inerte solo; no hay que tocarlo ni recompilarlo.
 	//-----------------------------------------------------------------
 	nBrutDlt := Round(SF2->F2_VALBRUT - nOldBrut, 2)
 
 	If nBrutDlt != 0
-		If Type("_aM460Dlt") == "A"
-			AAdd(_aM460Dlt, {AllTrim(SF2->F2_DOC) + "|" + AllTrim(SF2->F2_SERIE) + "|" + ;
-				AllTrim(SF2->F2_CLIENTE) + "|" + AllTrim(SF2->F2_LOJA), nBrutDlt})
-		Else
-			CuadraTit(nBrutDlt)
-		EndIf
+		CuadraTit(nBrutDlt)
 	EndIf
 
 	//-----------------------------------------------------------------
 	// 3) Libro fiscal (SF3). Escalado por el mismo factor.
 	//-----------------------------------------------------------------
-	nSF3 := AjustaSF3(nFator)
+	nSF3 := AjustaSF3(nFator, nDelta)
 
 	FinArea(aArea, aAreaSD2, aAreaSF3, aAreaSF4)
 Return
@@ -353,20 +352,72 @@ Return .T.
 
 /*
 -------------------------------------------------------------------------------
- AjustaSF3 - Escala los registros del libro fiscal de esta factura.
+ AjustaSF3 - Ajusta los registros del libro fiscal de esta factura.
 
-             Se escalan VALCONT, BASIMPn y VALIMPn. Las ALICUOTAS (ALQIMPn) NO
-             se tocan: son porcentajes y siguen siendo validas.
+             Se tocan VALCONT, VALMERC, BASIMPn y VALIMPn. Las ALICUOTAS
+             (ALQIMPn) NO se tocan: son porcentajes y siguen siendo validas.
 
              Se filtra igual que el estandar (mata468n.prx:3961):
                 F3_TIPOMOV == "V"  y  F3_ESPECIE == F2_ESPECIE
 
+ DOS METODOS   (07/12/2026)
+ -------------------------
+ ESCALAR es el de siempre (14/07/2026): multiplicar todo por nFator. Es EXACTO
+ mientras el documento sea SOLO mercaderia, porque ahi F3_VALCONT ES la
+ mercaderia y escalarlo da justo el importe nuevo.
+
+ Y asi fue durante 1.258 facturas: de mayo a julio de 2026 ninguna llevaba flete.
+
+ El flete llego en octubre y rompio el supuesto sin hacer ruido. F3_VALCONT pasa
+ a ser mercaderia + flete, pero nFator sale SOLO de la mercaderia
+ (nMercNw / nOldMerc). Al escalar se mueve tambien el flete, que no cambio nada.
+ Caso real, factura 5726:
+
+     73.359,00 x 0,9999432 = 73.354,83     <- lo que quedaba en el libro
+     73.359,00 - 4,00      = 73.355,00     <- lo que dice la factura
+     error = 2.925 (flete) x 0,0000568 = 0,17
+
+ Eran 8 facturas en la base, TODAS con flete y NINGUNA sin flete. Y el error se
+ arrastra a F3_BASIMP1, asi que el IVA declarado sale por el 13% de esa
+ diferencia: el Libro de Ventas no cuadra contra lo que se transmitio al SIAT.
+
+ DELTA es el nuevo: sumar la diferencia de MERCADERIA tal cual, sin tocar el
+ flete, que es exactamente lo que cambio.
+
+ CUANDO SE USA CADA UNO   ***IMPORTANTE***
+ -----------------------
+ DELTA solo si hay flete/seguro/gastos Y una sola fila en la SF3. En cualquier
+ otro caso se escala como siempre, bit por bit:
+
+   - Sin flete ni gastos: escalar ya era EXACTO. No se toca lo que funciona.
+   - Varias filas: no se sabe que parte del flete cae en cada libro / CFOP /
+     alicuota. Repartirlo a ojo seria peor que la diferencia que se arregla.
+     Se escala igual que antes y se avisa por el log.
+
+ El VALIMPn no se recalcula con la alicuota: se mueve en la MISMA proporcion en
+ que cambio SU PROPIA base. Asi se conserva cualquier relacion que haya armado el
+ motor fiscal (bases reducidas, ICE), que es el criterio original de este fuente.
+
+@param nFator   mercaderia nueva / mercaderia vieja
+@param nxDelta  diferencia absoluta de mercaderia, ya redondeada a 2
+
 @return  cantidad de registros ajustados
 -------------------------------------------------------------------------------
 */
-Static Function AjustaSF3(nFator)
-	Local nRet := 0
-	Local cKey := xFilial("SF3") + SF2->F2_SERIE + SF2->F2_DOC
+Static Function AjustaSF3(nFator, nxDelta)
+	Local nRet    := 0
+	Local cKey    := xFilial("SF3") + SF2->F2_SERIE + SF2->F2_DOC
+	Local nxOtros := 0
+	Local nxFilas := 0
+	Local lxDelta := .F.
+	Local nxVieja := 0
+	Local nxNueva := 0
+	Local nxImp   := 0
+	Local nI      := 0
+	Local nPos    := 0
+	Local cCpo    := ""
+
+	Default nxDelta := 0
 
 	If nFator == 1
 		Return 0
@@ -376,6 +427,40 @@ Static Function AjustaSF3(nFator)
 	If !SF3->(MsSeek(cKey))
 		ConOut("[M460FIM] No encontre registros en la SF3 para " + ;
 			AllTrim(SF2->F2_SERIE) + "/" + AllTrim(SF2->F2_DOC) + ". El libro NO se ajusto.")
+		Return 0
+	EndIf
+
+	//-----------------------------------------------------------------
+	// 1) Cuantas filas de esta factura hay que tocar (solo se cuenta)
+	//-----------------------------------------------------------------
+	While SF3->(!Eof()) .And. ;
+		SF3->F3_FILIAL + SF3->F3_SERIE + SF3->F3_NFISCAL == cKey
+
+		If SF3->F3_TIPOMOV == "V" .And. ;
+			AllTrim(SF3->F3_ESPECIE) == AllTrim(SF2->F2_ESPECIE) .And. ;
+			Empty(SF3->F3_DTCANC)
+			nxFilas++
+		EndIf
+
+		SF3->(DbSkip())
+	EndDo
+
+	//-----------------------------------------------------------------
+	// 2) Que metodo corresponde
+	//-----------------------------------------------------------------
+	nxOtros := Round(SF2->F2_FRETE + SF2->F2_SEGURO + SF2->F2_DESPESA, 2)
+	lxDelta := nxOtros != 0 .And. nxFilas == 1 .And. nxDelta != 0
+
+	If nxOtros != 0 .And. nxFilas > 1
+		ConOut("[M460FIM] " + AllTrim(SF2->F2_SERIE) + "/" + AllTrim(SF2->F2_DOC) + ;
+			" tiene flete/gastos y " + cValToChar(nxFilas) + " filas en la SF3. " + ;
+			"No se sabe como se reparte: se escala como siempre.")
+	EndIf
+
+	//-----------------------------------------------------------------
+	// 3) Ajustar
+	//-----------------------------------------------------------------
+	If !SF3->(MsSeek(cKey))
 		Return 0
 	EndIf
 
@@ -389,14 +474,52 @@ Static Function AjustaSF3(nFator)
 			RecLock("SF3", .F.)
 
 			If SF3->(FieldPos("F3_VALCONT")) > 0
-				SF3->F3_VALCONT := Round(SF3->F3_VALCONT * nFator, 2)
+				If lxDelta
+					SF3->F3_VALCONT := Round(SF3->F3_VALCONT + nxDelta, 2)
+				Else
+					SF3->F3_VALCONT := Round(SF3->F3_VALCONT * nFator, 2)
+				EndIf
 			EndIf
 
-			If SF3->(FieldPos("F3_VALMERC")) > 0
-				SF3->F3_VALMERC := Round(SF3->F3_VALMERC * nFator, 2)
+			If SF3->(FieldPos("F3_VALMERC")) > 0 .And. SF3->F3_VALMERC != 0
+				If lxDelta
+					SF3->F3_VALMERC := Round(SF3->F3_VALMERC + nxDelta, 2)
+				Else
+					SF3->F3_VALMERC := Round(SF3->F3_VALMERC * nFator, 2)
+				EndIf
 			EndIf
 
-			EscalaImp("SF3", "F3_", nFator)
+			If lxDelta
+
+				For nI := 1 To MAX_IMP
+
+					cCpo := "F3_BASIMP" + cValToChar(nI)
+					nPos := SF3->(FieldPos(cCpo))
+
+					If nPos > 0
+						nxVieja := SF3->(FieldGet(nPos))
+
+						If ValType(nxVieja) == "N" .And. nxVieja != 0
+							nxNueva := Round(nxVieja + nxDelta, 2)
+							SF3->(FieldPut(nPos, nxNueva))
+
+							cCpo := "F3_VALIMP" + cValToChar(nI)
+							nPos := SF3->(FieldPos(cCpo))
+
+							If nPos > 0
+								nxImp := SF3->(FieldGet(nPos))
+								If ValType(nxImp) == "N" .And. nxImp != 0
+									SF3->(FieldPut(nPos, Round(nxImp * nxNueva / nxVieja, 2)))
+								EndIf
+							EndIf
+						EndIf
+					EndIf
+
+				Next nI
+
+			Else
+				EscalaImp("SF3", "F3_", nFator)
+			EndIf
 
 			SF3->(MsUnLock())
 

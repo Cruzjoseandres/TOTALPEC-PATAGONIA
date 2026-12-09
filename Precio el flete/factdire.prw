@@ -89,6 +89,7 @@ user Function factdire(cAlias,nReg,nOpc)
 	Local cOldArea	:= ""
 	Local cFilSF2		:= xFilial("SF2")
 	Local tipoPago := ""
+Local nNFSOpc  := 1       // que decidio U_NFSPrev (ver NFSGEN.prw)
 
 	// Se lMudouNum for .T. significa que o usuario alterou o numero da nota em MV_TPNRNFS == "3"
 	// e o sistema deve respeitar o novo numero contido em cNumero
@@ -373,8 +374,68 @@ user Function factdire(cAlias,nReg,nOpc)
 								EndIf
 							EndIf
 						Else
+							// LA VENTANA "Facturas que se generaran" DEL ESTANDAR SE OCULTA.
+							//
+							// Mostraba un previo que no coincide con la factura: convierte el
+							// precio a bolivianos con 6 decimales (mata468n.prx 10285/10286)
+							// y recien despues multiplica por la cantidad, mientras que la
+							// factura redondea el UNITARIO a 2 por el SIAT (ver MSD2460).
+							// Pedido 024022: la ventana decia 12.383,82 y la factura sale en
+							// 12.384,00. Corregir ESE numero no se puede -aFacs y aTitles son
+							// LOCAL de a468nNotas y no hay ExistBlock antes del Activate-.
+							//
+							// lMSAuto es Private y el estandar la declara SOLO si no existe
+							// (mata468n.prx 7881): puesta en .T. desde aca, la 8172 no arma el
+							// dialogo y confirma derecho. Mismo criterio que NOLA.
+							//
+							// MV_XVERNFS = "S" para volver a ver la del estandar.
+							//
+							// Primero va NUESTRA ventana (U_NFSPrev), que devuelve:
+							//   1 = facturar sin la del estandar
+							//   2 = facturar mostrandola, para cambiar serie o numero
+							//   0 = no facturar
+							// Si NFSGEN no esta compilado se cae al comportamiento por
+							// parametro, sin preguntar.
+							nNFSOpc := 1
+							If FindFunction('U_NFSPrev')
+								nNFSOpc := U_NFSPrev(SC5->C5_NUM)
+							Else
+								nNFSOpc := IIf(SuperGetMV("MV_XVERNFS", .F., "N") == "S", 2, 1)
+							EndIf
+
+							If nNFSOpc == 0
+								RestArea(aArea)
+								Return .F.
+							EndIf
+
+							Private lMSAuto     := ( nNFSOpc == 1 )
+							Private lMsErroAuto := .F.
+
 							a468NFatura("SC9",aParams,aReg,Nil)
+
+							// En modo automatico los errores NO abren dialogo solos: si algo
+							// fallo hay que mostrarlo, no tragarlo.
+							If lMSAuto .And. lMsErroAuto
+								MostraErro()
+							EndIf
+
+							// lMSAuto era SOLO para el grid del faturamento: se resetea para
+							// que no se filtre a lo que viene despues en este mismo fuente.
+							lMSAuto := .F.
+
 							ajustarSE1()   // cuadra el titulo (SE1) con el total redondeado (SD2 aun abierta)
+
+							// LA VENTANA PROPIA. Aca la SF2 y la SE1 ya estan grabadas y
+							// cuadradas, asi que muestra el numero de factura y el importe DE
+							// VERDAD, no una prevision. Ver NFSGEN.prw.
+							//
+							// OJO AL ORDEN: va ANTES de ajustarD2_UDESC porque esa termina con
+							// SD2->(DbCloseArea()) y NFSGen entra por la SD2 (indice 20) para
+							// saber que facturas salieron de este pedido.
+							If FindFunction('U_NFSGen')
+								U_NFSGen(SC5->C5_NUM)
+							EndIf
+
 							ajustarD2_UDESC()
 						EndIf
 						//					Endif

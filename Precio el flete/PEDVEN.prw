@@ -77,6 +77,8 @@ Static Function fImpPres(aPRs)
 	Local cPedIni
 	Local cPedFin
 	Local cFilPed   := Iif(!Empty(SC5->C5_FILIAL), SC5->C5_FILIAL, xFilial("SC5"))
+	Local nxTxMoe   := 0.0
+	Local nxMercBs  := 0.0
 
 	Private nPag    := 1
 	oFont10T  := TFont():New("Times New Roman",10,10,,.f.)
@@ -193,6 +195,10 @@ Static Function fImpPres(aPRs)
 		If TRB->(FieldPos("C5_FRETE")) > 0
 			nFrete := TRB->C5_FRETE
 		EndIf
+		nxTxMoe := 0.0
+		If TRB->(FieldPos("C5_TXMOEDA")) > 0
+			nxTxMoe := TRB->C5_TXMOEDA
+		EndIf
 		//		// Nahim Ajustes
 		//		if C5_PDESC <> 0 // si hay desscuento por ITEM
 		//			nValDesc1 :=  C5_PDESC// Ntp 16/04/2019
@@ -217,6 +223,13 @@ Static Function fImpPres(aPRs)
 		nPrecio := C6_PRCVEN
 		nauxPrecio := Round(nPrecio*C6_QTDVEN,2)
 		nTotalPrecio := nTotalPrecio + nauxPrecio
+
+		// EL RENGLON EN Bs, con el unitario YA redondeado a 2 decimales: la misma
+		// cuenta que hace la factura (ver MSD2460). La explicacion completa esta
+		// abajo, en fImpTotales.
+		If nxTxMoe > 0
+			nxMercBs := nxMercBs + Round(Round(nPrecio * nxTxMoe, 2) * C6_QTDVEN, 2)
+		EndIf
 		nSumPeso := nSumPeso + nPeso
 		nValTotQuant += C6_QTDVEN
 		If nPag == 1 .and. C5_NUM <> cNroProforma .and.cNroProforma==""
@@ -225,7 +238,7 @@ Static Function fImpPres(aPRs)
 		elseif C5_NUM <> cNroProforma
 			cNroProforma :=C5_NUM
 
-			nLindet := fImpTotales(nLindet+0.5,nTotal,nDesc,nRecargo,nMoneda,dFecha,nSumPeso,nTotalPrecio,nFrete)
+			nLindet := fImpTotales(nLindet+0.5,nTotal,nDesc,nRecargo,nMoneda,dFecha,nSumPeso,nTotalPrecio,nFrete,nxTxMoe,nxMercBs)
 			nPag++
 			oPrn:EndPage()
 			oPrn:StartPage()
@@ -234,6 +247,7 @@ Static Function fImpPres(aPRs)
 			oPrn:Say( Tpix(26.0), Tpix(18.0), "Pagina : "+Transform(nPag,"999"), oFont10C)
 			nLindet := 06.1
 			nTotal    := 00.0
+			nxMercBs  := 00.0
 			nDesc    := 00.0
 			nRecargo := 00.0
 			nFrete   := 00.0
@@ -283,7 +297,7 @@ Static Function fImpPres(aPRs)
 		nTotal = nTotal - nDescEsp
 	endif
 	//oPrn:Say( Tpix(nLindet+2.8), Tpix(01.0), "NOTA.- AL MOMENTO DE HACER SU COMPRA POR FAVOR EXIGIR SU FACTURA", oFont10C)
-	nLindet := fImpTotales(nLindet+0.5,nTotal,nDesc,nRecargo,nMoneda,dFecha,nSumPeso,nTotalPrecio,nFrete)
+	nLindet := fImpTotales(nLindet+0.5,nTotal,nDesc,nRecargo,nMoneda,dFecha,nSumPeso,nTotalPrecio,nFrete,nxTxMoe,nxMercBs)
 	//	oPrn:Say( Tpix(nLindet), Tpix(01.0), "________________________________________________________________________________________________________________"	, oFont12C)
 	//oPrn:Say( Tpix(26.0), Tpix(02.0),"query : " + consulta, oFont12C)
 
@@ -517,9 +531,16 @@ Static Function fImpCabec(nLin)
 
 Return(nLin+04.5)
 
-Static Function fImpTotales(nLin,total,desc,recargo,nMoneda,dfecha,nSumPeso,nTotalPrecio,nFrete)
+Static Function fImpTotales(nLin,total,desc,recargo,nMoneda,dfecha,nSumPeso,nTotalPrecio,nFrete,nxTxMoe,nxMercBs)
 	Local nTotConFl := 0.0
+	Local nxTotBs   := 0.0
+	Local nxTotUs   := 0.0
+	Local nxDescBs  := 0.0
+	Local nxFreBs   := 0.0
+	Local nxRecBs   := 0.0
 	Default nFrete := 0.0
+	Default nxTxMoe := 0.0
+	Default nxMercBs := 0.0
 
 	nTotConFl := total + nFrete + recargo
 
@@ -541,9 +562,57 @@ Static Function fImpTotales(nLin,total,desc,recargo,nMoneda,dfecha,nSumPeso,nTot
 	end if
 	oPrn:Say( Tpix(nLin+02.5), Tpix(01.0), "________________________________________________________________________________________________________________"	, oFont12C)
 
+	//-----------------------------------------------------------------------------
+	// EL TOTAL EN Bs SE CALCULA COMO LO CALCULA LA FACTURA     (07/12/2026)
+	//
+	// No se convierte el TOTAL. Se suma RENGLON POR RENGLON con el precio unitario
+	// ya redondeado a 2 decimales, que es exactamente lo que hace la factura
+	// (ver MSD2460, que redondea D2_PRCVEN y recalcula D2_TOTAL).
+	//
+	//     convertir el total ...  1.026,00 x 12,07         = 12.383,82
+	//     como la factura .....  40 x 249,25 + 2.414,00    = 12.384,00
+	//
+	// Esos 0,18 son el redondeo del unitario que exige el SIAT, y no se pueden
+	// evitar: con precio unitario de 2 decimales y 40 unidades, los unicos
+	// subtotales posibles son 9.969,60 y 9.970,00. El valor "exacto" 9.969,82
+	// no existe como factura.
+	//
+	// Si el pedido imprimiera 12.383,82 y la factura saliera por 12.384,00, el
+	// cliente tendria un papel NUESTRO para discutir la factura. El pedido, la
+	// factura, el titulo y el asiento tienen que decir el mismo numero.
+	//
+	// LA TASA sale de C5_TXMOEDA, la CONGELADA en el pedido, no de la SM2 por
+	// fecha. Si la cotizacion del dia se carga DESPUES de grabar el pedido, el
+	// pedido se queda con la anterior y ya no coinciden nunca mas. La facturacion
+	// usa C5_TXMOEDA: verificado en el pedido 024018, emitido el 07/12 con la SM2
+	// en 12,03, que facturo D2_PRCVEN 249,25 = 20,65 x 12,07.
+	//
+	// DESCUENTOS: (nTotalPrecio - total) es lo que se descuenta, en la moneda del
+	// pedido. Se convierte y se resta entero, igual que MSD2460 hace
+	// Round(nBruto - D2_DESCON, 2).
+	//
+	// Si no hay tasa, o el pedido ya esta en moneda local, se cae a la cuenta de
+	// antes y no se toca nada.
+	//-----------------------------------------------------------------------------
+	If nMoneda > 1 .And. nxTxMoe > 0 .And. nxMercBs > 0
+		nxDescBs := Round((nTotalPrecio - total) * nxTxMoe, 2)
+		nxFreBs  := Round(nFrete * nxTxMoe, 2)
+		nxRecBs  := Round(recargo * nxTxMoe, 2)
+		nxTotBs  := Round(nxMercBs - nxDescBs + nxFreBs + nxRecBs, 2)
+	Else
+		nxTotBs := Round(xMoeda(nTotConFl, nMoneda, 1, stod(dfecha), 4), 2)
+	EndIf
+
+	// En moneda 2 el total YA esta en dolares: convertirlo seria pasarlo dos veces.
+	If nMoneda == 2
+		nxTotUs := Round(nTotConFl, 2)
+	Else
+		nxTotUs := Round(xMoeda(nTotConFl, nMoneda, 2, stod(dfecha), 4), 2)
+	EndIf
+
 	oPrn:Say( Tpix(nLin+02.5), Tpix(01.0), "Cantidad Total  :" +  Transform(nValTotQuant,"@A 999,999,999.99") , oFont10C)
-	oPrn:Say( Tpix(nLin+03.0), Tpix(13.0), "TOTAL PEDIDO Bs.          :" +  Transform(round(xmoeda(nTotConFl,nMoneda,1,stod(dfecha),4),2),"@A 999,999,999.99") , oFont10C)
-	oPrn:Say( Tpix(nLin+03.5), Tpix(13.0), "TOTAL $us.                :" +  Transform(round(xmoeda(nTotConFl,nMoneda,2,stod(dfecha),4),2),"@A 999,999,999.99"), oFont10C)
+	oPrn:Say( Tpix(nLin+03.0), Tpix(13.0), "TOTAL PEDIDO Bs.          :" +  Transform(nxTotBs,"@A 999,999,999.99") , oFont10C)
+	oPrn:Say( Tpix(nLin+03.5), Tpix(13.0), "TOTAL $us.                :" +  Transform(nxTotUs,"@A 999,999,999.99"), oFont10C)
 
 	oPrn:Say( Tpix(nLin+08.0), Tpix(03.5), "_____________________"		, oFont10C)
 	oPrn:Say( Tpix(nLin+08.5), Tpix(03.5),  FwGetUserName(RetCodUsr())	, oFont10C)

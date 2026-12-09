@@ -1408,6 +1408,65 @@ Return axDet[4]
 User Function PrRecal()
 
 	Local axArea   := GetArea()
+	Local nxI      := 0
+	Local nxLineas := 0
+
+	If Type("aCols") != "A" .Or. Type("aHeader") != "A" .Or. !PrAplica(1)
+		RestArea(axArea)
+		Return .T.
+	EndIf
+
+	// La cabecera cambio: la cache de los factores ya no sirve.
+	cxPrClav := ""
+
+	For nxI := 1 To Len(aCols)
+		If U_PrLinea(nxI)
+			nxLineas++
+		EndIf
+	Next nxI
+
+	If Type("oGetDad") == "O"
+		oGetDad:Refresh()
+	EndIf
+
+	PrLog("Recalculo de precios: " + cValToChar(nxLineas) + " lineas.")
+
+	RestArea(axArea)
+
+Return .T.
+
+//---------------------------------------------------------------------------
+// U_PrLinea - Pone el precio de UNA linea del aCols: busca la base en la
+//             tabla de precios y le aplica la composicion.
+//
+// POR QUE EXISTE APARTE
+//
+//    Era el cuerpo del bucle de U_PrRecal. Se saco afuera el 07/12/2026 para
+//    que la ventana del F3 del producto -U_ConEsPV- pueda pedir el precio
+//    SOLO de las lineas que acaba de agregar.
+//
+//    Esa ventana arma la linea a mano en el aCols y dispara los gatillos del
+//    SX7, pero NO corre la VALIDACION del campo, que es donde el estandar
+//    busca el precio -a410Produto()-. El unico gatillo que pone precio es el
+//    508, que copia B1_PRV1, y en TOTALPEC B1_PRV1 esta en cero en toda la
+//    SB1: por eso el producto entraba sin precio.
+//
+//    Llamar a U_PrRecal() desde ahi hubiera servido igual, pero recalcula
+//    TODO el pedido y de paso pone en cero los descuentos cargados a mano en
+//    las lineas que ya estaban. Por eso va de a una linea.
+//
+// LA CACHE
+//
+//    No se toca cxPrClav. El que la limpia es U_PrRecal, porque a el lo llama
+//    un cambio de cabecera; aca la cabecera es la misma y los factores siguen
+//    valiendo.
+//
+//@param nxLin  numero de linea del aCols
+//@return .T. si le puso precio
+//---------------------------------------------------------------------------
+User Function PrLinea(nxLin)
+
+	Local axArea   := GetArea()
 	Local nxPosPrd := 0
 	Local nxPosQtd := 0
 	Local nxPosUni := 0
@@ -1415,15 +1474,20 @@ User Function PrRecal()
 	Local nxPosTot := 0
 	Local nxPosDes := 0
 	Local nxPosVld := 0
-	Local nxI      := 0
 	Local nxLinAnt := 0
 	Local nxBase   := 0
-	Local nxLineas := 0
 	Local axDet    := {}
+
+	Default nxLin := 0
 
 	If Type("aCols") != "A" .Or. Type("aHeader") != "A" .Or. !PrAplica(1)
 		RestArea(axArea)
-		Return .T.
+		Return .F.
+	EndIf
+
+	If nxLin < 1 .Or. nxLin > Len(aCols)
+		RestArea(axArea)
+		Return .F.
 	EndIf
 
 	nxPosPrd := aScan(aHeader, {|x| AllTrim(Upper(x[2])) == "C6_PRODUTO"})
@@ -1436,79 +1500,64 @@ User Function PrRecal()
 
 	If nxPosPrd == 0 .Or. nxPosUni == 0 .Or. nxPosPrc == 0
 		RestArea(axArea)
-		Return .T.
+		Return .F.
 	EndIf
 
-	// La cabecera cambio: la cache de los factores ya no sirve.
-	cxPrClav := ""
+	If GdDeleted(nxLin) .Or. Empty(aCols[nxLin][nxPosPrd])
+		RestArea(axArea)
+		Return .F.
+	EndIf
 
-	// La linea activa se guarda y se restaura: los gatillos que se disparan
-	// mas abajo leen M->C6_* de la linea que indica n, no del indice del
-	// bucle. Es el mismo cuidado que toma el estandar en A410ReCalc.
+	nxBase := MaTabPrVen(PrGetMem("C5_TABELA"), aCols[nxLin][nxPosPrd], ;
+	                     IIf(nxPosQtd > 0, aCols[nxLin][nxPosQtd], 0), ;
+	                     PrGetMem("C5_CLIENTE"), PrGetMem("C5_LOJACLI"), ;
+	                     PrMoeda(), PrEmis(), 1, .F.)
+
+	If nxBase <= 0
+		RestArea(axArea)
+		Return .F.
+	EndIf
+
+	axDet := U_PrCompo(nxBase)
+
+	If axDet[1] <= 0
+		RestArea(axArea)
+		Return .F.
+	EndIf
+
+	// Un descuento cargado a mano se penso sobre el precio anterior: si la
+	// base cambia, ese porcentaje ya no representa lo que el vendedor
+	// decidio, y ademas puede pasar a violar el tope.
+	If nxPosDes > 0
+		aCols[nxLin][nxPosDes] := 0
+	EndIf
+	If nxPosVld > 0
+		aCols[nxLin][nxPosVld] := 0
+	EndIf
+
+	aCols[nxLin][nxPosUni] := axDet[1]
+	aCols[nxLin][nxPosPrc] := a410Arred(axDet[1], "C6_PRCVEN")
+
+	If nxPosTot > 0 .And. nxPosQtd > 0
+		aCols[nxLin][nxPosTot] := a410Arred(aCols[nxLin][nxPosQtd] * aCols[nxLin][nxPosPrc], "C6_VALOR")
+	EndIf
+
+	// La linea activa se guarda y se restaura: los gatillos leen M->C6_* de la
+	// linea que indica n, no del indice que nos pasaron. Es el mismo cuidado
+	// que toma el estandar en A410ReCalc.
 	If Type("n") == "N"
 		nxLinAnt := n
+		n := nxLin
 	EndIf
 
-	For nxI := 1 To Len(aCols)
-
-		If GdDeleted(nxI) .Or. Empty(aCols[nxI][nxPosPrd])
-			Loop
-		EndIf
-
-		nxBase := MaTabPrVen(PrGetMem("C5_TABELA"), aCols[nxI][nxPosPrd], ;
-		                     IIf(nxPosQtd > 0, aCols[nxI][nxPosQtd], 0), ;
-		                     PrGetMem("C5_CLIENTE"), PrGetMem("C5_LOJACLI"), ;
-		                     PrMoeda(), PrEmis(), 1, .F.)
-
-		If nxBase <= 0
-			Loop
-		EndIf
-
-		axDet := U_PrCompo(nxBase)
-
-		If axDet[1] <= 0
-			Loop
-		EndIf
-
-		nxLineas++
-
-		// Un descuento cargado a mano se penso sobre el precio anterior: si la
-		// base cambia, ese porcentaje ya no representa lo que el vendedor
-		// decidio, y ademas puede pasar a violar el tope.
-		If nxPosDes > 0
-			aCols[nxI][nxPosDes] := 0
-		EndIf
-		If nxPosVld > 0
-			aCols[nxI][nxPosVld] := 0
-		EndIf
-
-		aCols[nxI][nxPosUni] := axDet[1]
-		aCols[nxI][nxPosPrc] := a410Arred(axDet[1], "C6_PRCVEN")
-
-		If nxPosTot > 0 .And. nxPosQtd > 0
-			aCols[nxI][nxPosTot] := a410Arred(aCols[nxI][nxPosQtd] * aCols[nxI][nxPosPrc], "C6_VALOR")
-		EndIf
-
-		If Type("n") == "N"
-			n := nxI
-		EndIf
-
-		// Los campos que cuelgan de C6_PRUNIT por gatillo del SX7 no se
-		// disparan al escribir en aCols por programa. Se dispara la cadena a
-		// mano para que no queden mostrando el precio anterior.
-		RunTrigger(2, nxI, Nil, , "C6_PRUNIT")
-
-	Next nxI
+	// Los campos que cuelgan de C6_PRUNIT por gatillo del SX7 no se disparan
+	// al escribir en aCols por programa. Se dispara la cadena a mano para que
+	// no queden mostrando el precio anterior.
+	RunTrigger(2, nxLin, Nil, , "C6_PRUNIT")
 
 	If Type("n") == "N" .And. nxLinAnt > 0
 		n := nxLinAnt
 	EndIf
-
-	If Type("oGetDad") == "O"
-		oGetDad:Refresh()
-	EndIf
-
-	PrLog("Recalculo de precios: " + cValToChar(nxLineas) + " lineas.")
 
 	RestArea(axArea)
 

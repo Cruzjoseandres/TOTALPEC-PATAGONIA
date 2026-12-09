@@ -47,7 +47,18 @@ User Function MT410ROD()
 	// 1) Pie estandar. OBLIGATORIO: este PE reemplaza al Eval del padrao.
 	Eval(bxCargo, cxCli, nxTotBr, nxTotDe, nxTotPe)
 
-	// 2) El flete. FlRodCr se auto-protege: si ya esta creado, no hace nada.
+	// 2) El total del pie, a FLRODAP.
+	//
+	//    nxTotPe es el numero del '=': lo que se cobra, CON el flete adentro
+	//    (Ma410Rodap hace nTotPed += M->C5_FRETE en MATN410:223, antes de
+	//    llamar a este PE en la 241). Es un parametro de Ma410Rodap, o sea
+	//    una local del estandar: ACA es el unico lugar donde esta a la mano.
+	//    FLRODAP lo guarda en una Static suya, sin publicar nada.
+	If FindFunction('U_FlRodTt')
+		U_FlRodTt(nxTotPe)
+	EndIf
+
+	// 3) El flete. FlRodCr se auto-protege: si ya esta creado, no hace nada.
 	If FindFunction('U_FlRodCr')
 		U_FlRodCr()
 	EndIf

@@ -55,6 +55,9 @@ User Function A468RMFUT()
 	PonerCab(aCabPV, "C5_XFRETE" )
 	PonerCab(aCabPV, "C5_XCAMMAN")
 	PonerCab(aCabPV, "C5_XRECALM")
+	// Y EL MODO DE COBRO. Sin el, el 2do pedido nace con el campo vacio, cae al
+	// parametro y puede cobrar el flete de otra manera que el 1ro.
+	PonerCab(aCabPV, "C5_XFLEMOD")
 
 	If Len(aItemPV) > 0
 
