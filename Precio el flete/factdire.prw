@@ -89,7 +89,10 @@ user Function factdire(cAlias,nReg,nOpc)
 	Local cOldArea	:= ""
 	Local cFilSF2		:= xFilial("SF2")
 	Local tipoPago := ""
-Local nNFSOpc  := 1       // que decidio U_NFSPrev (ver NFSGEN.prw)
+Local nNFSOpc  := 0       // que decidio U_NFSPrev (ver NFSGEN.prw)
+	Local lGerouNF := .F.
+	Local nSD2Ant  := 0
+	Local cPedFat  := ""
 
 	// Se lMudouNum for .T. significa que o usuario alterou o numero da nota em MV_TPNRNFS == "3"
 	// e o sistema deve respeitar o novo numero contido em cNumero
@@ -411,6 +414,9 @@ Local nNFSOpc  := 1       // que decidio U_NFSPrev (ver NFSGEN.prw)
 							Private lMSAuto     := ( nNFSOpc == 1 )
 							Private lMsErroAuto := .F.
 
+							cPedFat := SC5->C5_NUM
+							nSD2Ant := QtdSD2Ped(cPedFat)
+
 							a468NFatura("SC9",aParams,aReg,Nil)
 
 							// En modo automatico los errores NO abren dialogo solos: si algo
@@ -423,20 +429,24 @@ Local nNFSOpc  := 1       // que decidio U_NFSPrev (ver NFSGEN.prw)
 							// que no se filtre a lo que viene despues en este mismo fuente.
 							lMSAuto := .F.
 
-							ajustarSE1()   // cuadra el titulo (SE1) con el total redondeado (SD2 aun abierta)
+							lGerouNF := (QtdSD2Ped(cPedFat) > nSD2Ant)
 
-							// LA VENTANA PROPIA. Aca la SF2 y la SE1 ya estan grabadas y
-							// cuadradas, asi que muestra el numero de factura y el importe DE
-							// VERDAD, no una prevision. Ver NFSGEN.prw.
-							//
-							// OJO AL ORDEN: va ANTES de ajustarD2_UDESC porque esa termina con
-							// SD2->(DbCloseArea()) y NFSGen entra por la SD2 (indice 20) para
-							// saber que facturas salieron de este pedido.
-							If FindFunction('U_NFSGen')
-								U_NFSGen(SC5->C5_NUM)
+							If lGerouNF
+								ajustarSE1()   // cuadra el titulo (SE1) con el total redondeado (SD2 aun abierta)
+
+								// LA VENTANA PROPIA. Aca la SF2 y la SE1 ya estan grabadas y
+								// cuadradas, asi que muestra el numero de factura y el importe DE
+								// VERDAD, no una prevision. Ver NFSGEN.prw.
+								//
+								// OJO AL ORDEN: va ANTES de ajustarD2_UDESC porque esa termina con
+								// SD2->(DbCloseArea()) y NFSGen entra por la SD2 (indice 20) para
+								// saber que facturas salieron de este pedido.
+								If FindFunction('U_NFSGen')
+									U_NFSGen(cPedFat)
+								EndIf
+
+								ajustarD2_UDESC()
 							EndIf
-
-							ajustarD2_UDESC()
 						EndIf
 						//					Endif
 					Endif
@@ -479,7 +489,11 @@ Local nNFSOpc  := 1       // que decidio U_NFSPrev (ver NFSGEN.prw)
 
 		EndIf*/
 
+		If lGerouNF
 			FWAlertSuccess("Se ha generado la factura y documento por cobrar exitosamente", "Facturación exitosa")
+		ElseIf nNFSOpc == 1
+			FWAlertWarning("No se generó ninguna factura para este pedido.", "Facturación directa")
+		EndIf
 
 		bloqueEdicion := NIL
 		FreeObj(bloqueEdicion)
@@ -629,3 +643,44 @@ static function CuadraTit(cDoc, cSerie, cCli, cLoja)
 	SE1->(MsUnLock())
 
 Return
+
+//-----------------------------------------------------------------------------
+// QtdSD2Ped - Cuenta los documentos (SD2) de un pedido por SQL parametrizado
+//             (sin depender de indice SIX) para detectar si a468NFatura genero
+//             factura o si el usuario cancelo la ventana estandar.
+//-----------------------------------------------------------------------------
+Static Function QtdSD2Ped(cPed)
+	Local aArea  := GetArea()
+	Local cAlias := GetNextAlias()
+	Local cSql   := ""
+	Local oStmt  := Nil
+	Local nQtd   := 0
+
+	If Empty(cPed)
+		RestArea(aArea)
+		Return 0
+	EndIf
+
+	cSql := "SELECT COUNT(DISTINCT D2_DOC + D2_SERIE) AS QTD "
+	cSql += "FROM " + RetSqlName("SD2") + " SD2 "
+	cSql += "WHERE SD2.D2_FILIAL = ? "
+	cSql += "  AND SD2.D2_PEDIDO = ? "
+	cSql += "  AND SD2.D2_ESPECIE = 'NF' "
+	cSql += "  AND SD2.D_E_L_E_T_ = ' ' "
+
+	cSql := ChangeQuery(cSql)
+	oStmt := FWPreparedStatement():New(cSql)
+	oStmt:SetString(1, xFilial("SD2"))
+	oStmt:SetString(2, AllTrim(cPed))
+	cSql := oStmt:GetFixQuery()
+	oStmt:Destroy()
+
+	MpSysOpenQuery(cSql, cAlias)
+	If !(cAlias)->(Eof())
+		nQtd := (cAlias)->QTD
+	EndIf
+	(cAlias)->(DbCloseArea())
+
+	RestArea(aArea)
+
+Return nQtd

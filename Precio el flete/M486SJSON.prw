@@ -400,7 +400,7 @@ Static Function FlJson(oxJson)
 	cxUsado := FlJSet(oxLinea, axNomTot, nxFlete)
 	cxLog   += "importe=" + FlJNom(cxUsado) + " "
 
-	cxUsado := FlJSet(oxLinea, axNomDsq, 0)
+	cxUsado := FlJSetAll(oxLinea, axNomDsq, 0)
 	cxLog   += "descuento=" + FlJNom(cxUsado) + " "
 
 	// ---------------------------------------------------------------------
@@ -537,6 +537,44 @@ Static Function FlJSet(oxObj, axNom, xxVal)
 	Next nxI
 
 Return ""
+
+
+//-----------------------------------------------------------------------------
+// FlJSetAll - Como FlJSet, pero pisa TODOS los campos de axNom que existan en
+//             oxObj (sin cortar en el primero). Necesario para descuentos, ya
+//             que un item clonado puede traer 'discount' y 'discountAmount' a
+//             la vez y dejar cualquiera distinto de cero provoca rechazo SIAT.
+//-----------------------------------------------------------------------------
+Static Function FlJSetAll(oxObj, axNom, xxVal)
+
+	Local axKeys := Nil
+	Local nxI    := 0
+	Local nxJ    := 0
+	Local cxRet  := ""
+
+	If !FlJEsObj(oxObj) .Or. ValType(axNom) != "A"
+		Return ""
+	EndIf
+
+	axKeys := oxObj:GetNames()
+
+	If ValType(axKeys) != "A"
+		Return ""
+	EndIf
+
+	For nxI := 1 To Len(axNom)
+		For nxJ := 1 To Len(axKeys)
+			If Lower(AllTrim(cValToChar(axKeys[nxJ]))) == Lower(AllTrim(axNom[nxI]))
+				oxObj[axKeys[nxJ]] := xxVal
+				If !Empty(cxRet)
+					cxRet += ","
+				EndIf
+				cxRet += axKeys[nxJ]
+			EndIf
+		Next nxJ
+	Next nxI
+
+Return cxRet
 
 
 //-----------------------------------------------------------------------------

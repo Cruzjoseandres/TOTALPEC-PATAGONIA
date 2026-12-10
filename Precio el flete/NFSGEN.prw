@@ -155,15 +155,15 @@ Static Function NFGPrTel(cxPed)
 	nxMoe  := SC5->C5_MOEDA
 	nxTasa := IIf(SC5->(FieldPos('C5_TXMOEDA')) > 0, SC5->C5_TXMOEDA, 0)
 
-	If SC5->(FieldPos('C5_SERIE')) > 0
-		cxSer := AllTrim(SC5->C5_SERIE)
+	If SC5->(FieldPos('C5_XSERIEE')) > 0
+		cxSer := AllTrim(SC5->C5_XSERIEE)
 	EndIf
 
 	nxTot := NFGPrTot(cxPed, nxMoe, nxTasa)
 
 	axTit := {'Factura', 'Serie', 'Cliente', 'Suc', 'Nombre', ;
 	          'Cond. de pago', 'Valor Bruto', 'Total Factura'}
-	axTam := {45, 20, 35, 15, 85, 55, 50, 50}
+	axTam := {65, 22, 32, 16, 85, 50, 52, 52}
 
 	AAdd(axFila, { NFGPrNum(cxSer), ;
 	               cxSer, ;
@@ -178,11 +178,11 @@ Static Function NFGPrTel(cxPed)
 	cxNota := 'Importes con el unitario a 2 decimales, igual que la factura. ' + ;
 	          'El numero es el proximo de la serie: lo asigna el sistema al grabar.'
 
-	DEFINE MsDialog oxDlg FROM 91, 61 TO 400, 801 TITLE 'Facturas que se generaran' PIXEL
+	DEFINE MsDialog oxDlg FROM 91, 61 TO 400, 861 TITLE 'Facturas que se generaran' PIXEL
 
-	@ 03, 05 TO 130, 365 PIXEL OF oxDlg
+	@ 03, 05 TO 130, 395 PIXEL OF oxDlg
 
-	oxLbx := TWBrowse():New(07, 07, 355, 118, , axTit, axTam, oxDlg, ;
+	oxLbx := TWBrowse():New(07, 07, 385, 118, , axTit, axTam, oxDlg, ;
 	                        , , , , , , , , , , , .F., , .T., , .F., , , )
 
 	oxLbx:SetArray(axFila)
@@ -196,13 +196,13 @@ Static Function NFGPrTel(cxPed)
 	                     Transform(axFila[oxLbx:nAt, 7], cxPic), ;
 	                     Transform(axFila[oxLbx:nAt, 8], cxPic) } }
 
-	@ 135, 010 SAY cxNota OF oxDlg PIXEL SIZE 185, 018
+	@ 135, 010 SAY cxNota OF oxDlg PIXEL SIZE 210, 018
 
-	@ 136, 200 BUTTON 'Ok'                      SIZE 040, 013 ;
+	@ 136, 230 BUTTON 'Ok'                      SIZE 040, 013 ;
 	           ACTION (nxRet := 1, oxDlg:End()) OF oxDlg PIXEL
-	@ 136, 245 BUTTON 'Ajustar serie / numero'  SIZE 075, 013 ;
+	@ 136, 275 BUTTON 'Ajustar serie / numero'  SIZE 075, 013 ;
 	           ACTION (nxRet := 2, oxDlg:End()) OF oxDlg PIXEL
-	@ 136, 325 BUTTON 'Anular'                  SIZE 035, 013 ;
+	@ 136, 355 BUTTON 'Anular'                  SIZE 035, 013 ;
 	           ACTION (nxRet := 0, oxDlg:End()) OF oxDlg PIXEL
 
 	ACTIVATE MsDialog oxDlg CENTERED
@@ -222,30 +222,41 @@ Return nxRet
 //-----------------------------------------------------------------------------
 Static Function NFGPrNum(cxSer)
 
-	Local cxNum := ''
-	Local cxDes := ''
-	Local axSX5 := Nil
+	Local cxNum  := ''
+	Local cxDes  := ''
+	Local cxKey  := ''
+	Local nxTam  := 0
+	Local axArea := GetArea()
+	Local axSX5  := Nil
 
-	If Empty(cxSer) .Or. Select('SX5') == 0
+	If Empty(cxSer)
+		RestArea(axArea)
 		Return ''
 	EndIf
 
+	If Select('SX5') == 0
+		DbSelectArea('SX5')
+	EndIf
+
 	axSX5 := SX5->(GetArea())
+	nxTam := TamSX3('F2_DOC')[1]
+	cxKey := xFilial('SX5') + PadR('01', TamSX3('X5_TABELA')[1]) + PadR(cxSer, TamSX3('X5_CHAVE')[1])
 
 	SX5->(DbSetOrder(1))
 
-	If SX5->(DbSeek(xFilial('SX5') + '01' + cxSer))
+	If SX5->(DbSeek(cxKey))
 		cxDes := AllTrim(X5Descri())
 		If !Empty(cxDes)
 			If FindFunction('LocConvNota')
-				cxNum := LocConvNota(cxDes, Len(cxDes))
+				cxNum := LocConvNota(cxDes, nxTam)
 			Else
-				cxNum := cxDes
+				cxNum := StrZero(Val(cxDes), nxTam)
 			EndIf
 		EndIf
 	EndIf
 
 	SX5->(RestArea(axSX5))
+	RestArea(axArea)
 
 Return cxNum
 //-----------------------------------------------------------------------------
@@ -263,7 +274,6 @@ Return cxNum
 Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 
 	Local nxMerc := 0
-	Local nxDesc := 0
 	Local nxTot  := 0
 	Local axSC6  := Nil
 
@@ -277,7 +287,7 @@ Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 	SC6->(DbSetOrder(1))   // C6_FILIAL+C6_NUM+C6_ITEM+C6_PRODUTO
 
 	If SC6->(DbSeek(xFilial('SC6') + cxPed))
-		While !SC6->(Eof()) .And. SC6->C6_NUM == cxPed
+		While !SC6->(Eof()) .And. SC6->C6_FILIAL == xFilial('SC6') .And. SC6->C6_NUM == cxPed
 
 			// Item cancelado: no se factura
 			If SC6->(FieldPos('C6_BLQ')) > 0 .And. AllTrim(SC6->C6_BLQ) == 'R'
@@ -285,15 +295,13 @@ Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 				Loop
 			EndIf
 
+			// C6_PRCVEN y C6_VALOR ya incluyen el descuento de item (C6_VALDESC):
+			// no se vuelve a restar para evitar doble descuento.
 			If nxMoe > 1 .And. nxTasa > 0
 				// El unitario YA redondeado a 2, como en la factura
 				nxMerc += Round(Round(SC6->C6_PRCVEN * nxTasa, 2) * SC6->C6_QTDVEN, 2)
 			Else
 				nxMerc += SC6->C6_VALOR
-			EndIf
-
-			If SC6->(FieldPos('C6_VALDESC')) > 0
-				nxDesc += SC6->C6_VALDESC
 			EndIf
 
 			SC6->(DbSkip())
@@ -303,10 +311,9 @@ Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 	SC6->(RestArea(axSC6))
 
 	If nxMoe > 1 .And. nxTasa > 0
-		nxTot := Round(nxMerc - Round(nxDesc * nxTasa, 2) + ;
-		               Round(SC5->C5_FRETE * nxTasa, 2), 2)
+		nxTot := Round(nxMerc + Round(SC5->C5_FRETE * nxTasa, 2), 2)
 	Else
-		nxTot := Round(nxMerc - nxDesc + SC5->C5_FRETE, 2)
+		nxTot := Round(nxMerc + SC5->C5_FRETE, 2)
 	EndIf
 
 Return nxTot
