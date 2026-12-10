@@ -2098,6 +2098,7 @@ Static Function FlActiv()
 
 	Local uxTipo := Nil
 	Local cxTipo := ""
+	Local lxCopia := FWIsInCallStack("A410COPIA")
 
 	If AllTrim(SuperGetMV("MV_XFLECOM", .F., "N")) != "S"
 		Return .F.
@@ -2153,16 +2154,33 @@ Static Function FlActiv()
 	// aplicara el X3_RELACAO, el pedido nuevo tiene que calcular flete igual, y
 	// de COMO cobrarlo se encarga FlModo.
 	//
-	// TAMBIEN APAGA LA COPIA DE UN PEDIDO VIEJO -A410COPIA trae los campos del
-	// original, el modo entre ellos- y esta bien que lo haga: los precios que
-	// copia ya traen el flete adentro.
+	// LA COPIA DE UN PEDIDO VIEJO TAMBIEN SE APAGA, Y HAY QUE PEDIRLO APARTE.
+	//
+	// A410Copia trae los campos del original -el modo entre ellos- con
+	// RegToMemory("SC5", .F., .F.), mata410.prx linea 3088: con lInclui en .F. no
+	// aplica los inicializadores, asi que el modo queda VACIO. Pero esa misma
+	// rutina pone INCLUI := .T. -linea 3052-, y con eso la condicion de arriba
+	// dejaba de cumplirse: el candado no apagaba nada.
+	//
+	// Quedaba un pedido con el flete ADENTRO de los precios copiados y el motor
+	// activo. Alcanzaba con confirmar una linea -M410ACDL-, borrar una -M410lDel-,
+	// cambiar un producto o una cantidad -disparadores 601 y 602- o tocar ruta,
+	// distancia, camion o Recoge Alm, y el flete se cobraba DOS VECES: una adentro
+	// del precio y una aparte en C5_FRETE. Solo se salvaba el que copiaba y grababa
+	// sin tocar nada, porque no hay recalculo al grabar.
+	//
+	// Por eso la copia se excluye del alta con lxCopia. La copia de un pedido viejo
+	// se comporta como el viejo, que es lo correcto: sus precios ya traen el flete.
+	// La copia de un pedido nuevo no cambia, porque su modo viene cargado.
+	//
+	// El string es el mismo que usa M410AGRV.prw, que ya corre asi en produccion.
 	//
 	// ES PERMANENTE PARA ESE PEDIDO. El campo tiene X3_WHEN = INCLUI, asi que ya
 	// no se puede editar. Para habilitarle el flete nuevo a un pedido viejo hay
 	// que sellarle el campo desde afuera, y antes sacarle el flete que tiene
 	// metido adentro del precio.
 	If Type("M->C5_XFLEMOD") == "C" .And. Empty(AllTrim(M->C5_XFLEMOD)) .And. ;
-	   !(Type("INCLUI") == "L" .And. INCLUI)
+	   !(Type("INCLUI") == "L" .And. INCLUI .And. !lxCopia)
 		Return .F.
 	EndIf
 
