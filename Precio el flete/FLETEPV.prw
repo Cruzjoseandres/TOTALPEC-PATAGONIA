@@ -2084,6 +2084,72 @@ Static Function FlRetira()
 Return ValType(uxVal) == "C" .And. AllTrim(uxVal) == "2"
 
 //-----------------------------------------------------------------------------
+// FlFleAnt - El pedido GRABADO ya tiene el flete cobrado ADENTRO del precio.
+//
+// Es la pregunta que decide si a un pedido con C5_XFLEMOD vacio hay que dejarlo
+// quieto. Se contesta con DOS campos de la SC5, y el orden importa:
+//
+//   1) C5_FRETE distinto de cero -> NO. El flete esta APARTE, en el campo
+//      estandar: este pedido es del circuito nuevo aunque el modo este vacio.
+//      Es el caso de la copia y del remito de la venta futura.
+//
+//   2) C5_XFRETE mayor que cero -> SI. Esa es la tarifa con la que M410AGRV
+//      prorrateaba el flete adentro de C6_PRUNIT, C6_PRCVEN y C6_VALOR: el PE
+//      viejo dispara con "if M->C5_XFRETE > 0", asi que la tarifa grabada ES la
+//      marca de que el prorrateo corrio.
+//
+//   3) Los dos en cero -> NO. Pedido viejo sin flete: no hay nada que cobrar
+//      dos veces, asi que se le puede agregar productos y cobrarle flete.
+//
+// SE LEE EL REGISTRO, NO LA MEMORIA, y es a proposito. El motor escribe su
+// tarifa en M->C5_XFRETE apenas recalcula; si se mirara la memoria, un pedido
+// que arranco habilitado -caso 3- se apagaria solo en la pasada siguiente, en
+// cuanto el motor le pusiera la tarifa. El registro no se mueve hasta grabar,
+// asi que la respuesta es la misma durante toda la edicion.
+//
+// En COPIAR y en MODIFICAR la SC5 esta posicionada en el pedido del browse, que
+// es el que hay que mirar. En el alta no, y por eso FlActiv ya la excluye antes
+// de llamar aca.
+//
+// Con FieldPos de por medio los dos campos: C5_XFRETE es personalizado y
+// C5_FRETE podria no estar en un diccionario recortado. Si falta alguno la
+// respuesta es NO, que deja el motor andando: el caso dudoso cae del lado de
+// calcular, el mismo criterio que C5_TIPO y que FlRetira.
+//-----------------------------------------------------------------------------
+Static Function FlFleAnt()
+
+	Local nxTar := 0
+	Local nxFle := 0
+	Local nxPos := 0
+
+	If Select("SC5") == 0 .Or. SC5->(Eof())
+		Return .F.
+	EndIf
+
+	nxPos := SC5->(FieldPos("C5_FRETE"))
+
+	If nxPos > 0
+		nxFle := SC5->(FieldGet(nxPos))
+	EndIf
+
+	nxPos := SC5->(FieldPos("C5_XFRETE"))
+
+	If nxPos > 0
+		nxTar := SC5->(FieldGet(nxPos))
+	EndIf
+
+	If ValType(nxFle) != "N" .Or. ValType(nxTar) != "N"
+		Return .F.
+	EndIf
+
+	// Flete aparte: circuito nuevo, no se toca el motor.
+	If Round(nxFle, 2) != 0
+		Return .F.
+	EndIf
+
+Return Round(nxTar, 2) > 0
+
+//-----------------------------------------------------------------------------
 // FlActiv - Interruptor general del bloque de flete.
 //
 // Se lee por defecto en "N": si el parametro todavia no existe, el pedido se
@@ -2154,33 +2220,80 @@ Static Function FlActiv()
 	// aplicara el X3_RELACAO, el pedido nuevo tiene que calcular flete igual, y
 	// de COMO cobrarlo se encarga FlModo.
 	//
-	// LA COPIA DE UN PEDIDO VIEJO TAMBIEN SE APAGA, Y HAY QUE PEDIRLO APARTE.
+	// LA COPIA ENTRA AL CONTROL, Y HAY QUE PEDIRLO APARTE.
 	//
-	// A410Copia trae los campos del original -el modo entre ellos- con
-	// RegToMemory("SC5", .F., .F.), mata410.prx linea 3088: con lInclui en .F. no
-	// aplica los inicializadores, asi que el modo queda VACIO. Pero esa misma
-	// rutina pone INCLUI := .T. -linea 3052-, y con eso la condicion de arriba
-	// dejaba de cumplirse: el candado no apagaba nada.
+	// A410Copia pone INCLUI := .T. -mata410.prx linea 3052-, asi que sin lxCopia
+	// la copia pasaria por un alta y el control de arriba no se evaluaria nunca.
 	//
-	// Quedaba un pedido con el flete ADENTRO de los precios copiados y el motor
-	// activo. Alcanzaba con confirmar una linea -M410ACDL-, borrar una -M410lDel-,
-	// cambiar un producto o una cantidad -disparadores 601 y 602- o tocar ruta,
-	// distancia, camion o Recoge Alm, y el flete se cobraba DOS VECES: una adentro
-	// del precio y una aparte en C5_FRETE. Solo se salvaba el que copiaba y grababa
-	// sin tocar nada, porque no hay recalculo al grabar.
-	//
-	// Por eso la copia se excluye del alta con lxCopia. La copia de un pedido viejo
-	// se comporta como el viejo, que es lo correcto: sus precios ya traen el flete.
-	// La copia de un pedido nuevo no cambia, porque su modo viene cargado.
+	// Y eso importa porque la copia de un pedido VIEJO trae los precios con el
+	// flete YA ADENTRO: A410Copia los lee de la SC6 tal cual estan grabados.
+	// Alcanzaba con confirmar una linea -M410ACDL-, borrar una -M410lDel-, cambiar
+	// un producto o una cantidad -disparadores del item- o tocar ruta, distancia,
+	// camion o Recoge Alm, y el flete se cobraba DOS VECES: una adentro del precio
+	// y una aparte en C5_FRETE. Solo se salvaba el que copiaba y grababa sin tocar
+	// nada, porque no hay recalculo al grabar.
 	//
 	// El string es el mismo que usa M410AGRV.prw, que ya corre asi en produccion.
 	//
+	// Entrar al control NO ES LO MISMO QUE APAGARSE. Hasta el 13/12 era lo mismo,
+	// porque el control era solo el campo vacio. Desde el 14/12 la copia se apaga
+	// unicamente si el pedido que se copio tiene el flete adentro del precio, que
+	// es lo que contesta FlFleAnt(). Sigue abajo.
+	//
+	// EL CAMPO VACIO NO ALCANZA PARA DECIR "ES VIEJO" (14/12/2026)
+	//
+	// Hasta hoy el campo vacio apagaba el motor por si solo. Resulto demasiado:
+	// HAY PEDIDOS NUEVOS QUE NACEN CON EL CAMPO VACIO y tienen el flete bien
+	// cobrado aparte en C5_FRETE.
+	//
+	// Pasa en los dos caminos que no aplican inicializadores:
+	//
+	//   - LA COPIA. A410Copia hace RegToMemory("SC5", .F., .F.) -mata410.prx
+	//     linea 3088- y despues blanquea a mano nota, serie, OS, pedido de
+	//     exportacion y los campos del GCT. El modo lo HEREDA del original tal
+	//     cual: si el original lo tenia vacio, la copia nace vacia.
+	//
+	//   - EL REMITO DE LA VENTA FUTURA. A468RMFUT.PRW lo copia con PonerCab,
+	//     asi que tambien hereda el vacio del primer pedido.
+	//
+	// Una vez que uno nace vacio, el vacio se propaga en cadena: copia de la
+	// copia, remito de la copia. En PATAGONIA quedaron 12 pedidos asi entre el
+	// 04/12 y el 13/12, TODOS con su flete nuevo bien calculado -tarifa 0,04,
+	// peso 1.000, flete 200-, y el motor los trataba como viejos: al copiarlos o
+	// modificarlos el item que se agregaba salia con Peso Item 0,00 y Flete Item
+	// 0,0000, porque U_FlPeso y U_FlVlFre se salen por aca. Reporte del usuario
+	// del 14/12/2026, sobre la copia del 024035.
+	//
+	// LO QUE DE VERDAD HAY QUE PREGUNTAR ES SI EL FLETE YA ESTA COBRADO ADENTRO
+	// DEL PRECIO, que es el unico motivo por el que no hay que recalcular. Eso
+	// lo contesta FlFleAnt() leyendo el pedido GRABADO, y con eso el candado
+	// queda como lo pidio el usuario el 14/12/2026:
+	//
+	//   "si fuera antiguo y no tiene flete deberia dejar adicionar productos y
+	//    flete, pero si es antiguo y tiene flete no deberia dejar"
+	//
+	// En produccion la cuenta cierra sola: de los 34.488 pedidos vivos, 10.670
+	// tienen C5_XFRETE > 0 -esos quedan apagados, son los que llevan el flete
+	// adentro del precio- y 23.818 estan en cero, asi que se les va a poder
+	// agregar productos y cobrarles flete nuevo. Ninguno tiene C5_FRETE cargado,
+	// porque el circuito viejo nunca uso ese campo.
+	//
+	// SE SIGUE EXIGIENDO QUE NO SEA UN ALTA PURA, y ahora importa mas que antes:
+	// en el alta SC5-> esta posicionada en cualquier registro del browse, asi
+	// que FlFleAnt() estaria leyendo un pedido ajeno. El alta de verdad no
+	// necesita el control: nace con el campo en "2" por su X3_RELACAO.
+	//
+	// LA COPIA SIGUE ENTRANDO AL CONTROL -por eso lxCopia-, pero ya no se apaga
+	// por ser copia: se apaga solo si el pedido que copio tiene el flete adentro
+	// del precio. La copia de un pedido viejo SIN flete ahora calcula, que es
+	// justo lo que faltaba.
+	//
 	// ES PERMANENTE PARA ESE PEDIDO. El campo tiene X3_WHEN = INCLUI, asi que ya
-	// no se puede editar. Para habilitarle el flete nuevo a un pedido viejo hay
-	// que sellarle el campo desde afuera, y antes sacarle el flete que tiene
-	// metido adentro del precio.
+	// no se puede editar a mano. Para habilitarle el flete nuevo a un pedido
+	// viejo que SI lo tiene adentro del precio hay que sacarselo primero del
+	// precio y despues sellarle el campo desde afuera.
 	If Type("M->C5_XFLEMOD") == "C" .And. Empty(AllTrim(M->C5_XFLEMOD)) .And. ;
-	   !(Type("INCLUI") == "L" .And. INCLUI .And. !lxCopia)
+	   !(Type("INCLUI") == "L" .And. INCLUI .And. !lxCopia) .And. FlFleAnt()
 		Return .F.
 	EndIf
 

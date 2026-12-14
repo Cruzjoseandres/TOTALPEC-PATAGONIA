@@ -101,6 +101,7 @@ User Function M460FIM()
 	Local nSF3     := 0
 	Local nOldBrut := 0
 	Local nBrutDlt := 0
+	Local lxOtros  := .F.
 
 	//-----------------------------------------------------------------
 	// 0) VENTA FUTURA: liberar las reservas (SC0) del pedido.
@@ -196,12 +197,21 @@ User Function M460FIM()
 
 	nBrutoNw := Round(nMercNw + SF2->F2_FRETE + SF2->F2_SEGURO + SF2->F2_DESPESA, 2) + nImp
 
+	// 13/12/2026 - La base del impuesto de la CABECERA tenia el mismo problema
+	// que se arreglo en la SF3 el 07/12: F2_BASIMPn es mercaderia + flete, y
+	// escalarla por el factor de la mercaderia arrastraba el flete.
+	// Medido en PATAGONIA, facturas con flete posteriores al arreglo de la SF3:
+	//     5735      SF3 12.384,00  correcta   /  SF2 12.384,04   +0,04
+	//     5739      SF3  4.595,20  correcta   /  SF2  4.595,17   -0,03
+	// Sin flete, lxOtros es falso y EscalaImp hace exactamente lo de siempre.
+	lxOtros := Round(SF2->F2_FRETE + SF2->F2_SEGURO + SF2->F2_DESPESA, 2) != 0
+
 	nOldBrut := SF2->F2_VALBRUT
 	RecLock("SF2", .F.)
 	SF2->F2_VALMERC := nMercNw
 	SF2->F2_DESCONT := Round(nSumDes, 2)
 	SF2->F2_VALBRUT := Round(nBrutoNw, 2)
-	EscalaImp("SF2", "F2_", nFator)
+	EscalaImp("SF2", "F2_", nFator, lxOtros .And. nDelta != 0, nDelta)
 	SF2->(MsUnLock())
 
 	//-----------------------------------------------------------------
@@ -451,10 +461,15 @@ Static Function AjustaSF3(nFator, nxDelta)
 	nxOtros := Round(SF2->F2_FRETE + SF2->F2_SEGURO + SF2->F2_DESPESA, 2)
 	lxDelta := nxOtros != 0 .And. nxFilas == 1 .And. nxDelta != 0
 
+	// En TOTALPEC esto no pasa: las 8.070 facturas de produccion del 2026 tienen
+	// UNA sola fila en la SF3. Si algun dia aparece una con varias, el libro se
+	// escala y la CABECERA se corrige por delta, asi que van a quedar distintos
+	// entre si: hay que mirar los dos juntos antes de declarar el periodo.
 	If nxOtros != 0 .And. nxFilas > 1
 		ConOut("[M460FIM] " + AllTrim(SF2->F2_SERIE) + "/" + AllTrim(SF2->F2_DOC) + ;
 			" tiene flete/gastos y " + cValToChar(nxFilas) + " filas en la SF3. " + ;
-			"No se sabe como se reparte: se escala como siempre.")
+			"No se sabe como se reparte: se escala como siempre. OJO: la cabecera " + ;
+			"SI se corrige por delta, revisar SF2 contra SF3 en esta factura.")
 	EndIf
 
 	//-----------------------------------------------------------------
@@ -534,25 +549,54 @@ Return nRet
 
 /*
 -------------------------------------------------------------------------------
- EscalaImp - Escala BASIMPn y VALIMPn de la tabla/prefijo que se le pase.
+ EscalaImp - Arrastra BASIMPn y VALIMPn de la tabla/prefijo que se le pase.
              Las ALICUOTAS (ALQIMPn) NO se tocan.
              El registro tiene que venir con RecLock() ya hecho.
+
+ DOS METODOS, igual que AjustaSF3   (13/12/2026)
+ ----------------------------------------------
+ Por defecto ESCALA por nFator, que es lo que se hizo siempre y es exacto
+ mientras la base SEA la mercaderia.
+
+ Con lxDelta le SUMA nxDelta a la base, sin tocar el flete. Se usa solo cuando
+ el documento tiene flete, seguro o gastos: ahi la base es mercaderia + flete y
+ escalar arrastra tambien el flete, que no cambio.
+
+ El VALIMPn se mueve en la MISMA proporcion en que cambio SU PROPIA base, no
+ con la alicuota, para conservar lo que haya armado el motor fiscal.
+
+@param lxDelta  .T. = sumar nxDelta a la base en vez de escalarla
+@param nxDelta  diferencia absoluta de mercaderia, ya redondeada a 2
 -------------------------------------------------------------------------------
 */
-Static Function EscalaImp(cTabela, cPref, nFator)
-	Local nI   := 0
-	Local nVal := 0
-	Local nPos := 0
-	Local cCpo := ""
+Static Function EscalaImp(cTabela, cPref, nFator, lxDelta, nxDelta)
+	Local nI      := 0
+	Local nVal    := 0
+	Local nPos    := 0
+	Local cCpo    := ""
+	Local nxVieja := 0
+	Local nxNueva := 0
+
+	Default lxDelta := .F.
+	Default nxDelta := 0
 
 	For nI := 1 To MAX_IMP
+
+		nxVieja := 0
+		nxNueva := 0
 
 		cCpo := cPref + "BASIMP" + cValToChar(nI)
 		nPos := (cTabela)->(FieldPos(cCpo))
 		If nPos > 0
 			nVal := (cTabela)->(FieldGet(nPos))
 			If ValType(nVal) == "N" .And. nVal != 0
-				(cTabela)->(FieldPut(nPos, Round(nVal * nFator, 2)))
+				nxVieja := nVal
+				If lxDelta
+					nxNueva := Round(nxVieja + nxDelta, 2)
+				Else
+					nxNueva := Round(nxVieja * nFator, 2)
+				EndIf
+				(cTabela)->(FieldPut(nPos, nxNueva))
 			EndIf
 		EndIf
 
@@ -561,7 +605,11 @@ Static Function EscalaImp(cTabela, cPref, nFator)
 		If nPos > 0
 			nVal := (cTabela)->(FieldGet(nPos))
 			If ValType(nVal) == "N" .And. nVal != 0
-				(cTabela)->(FieldPut(nPos, Round(nVal * nFator, 2)))
+				If lxDelta .And. nxVieja != 0
+					(cTabela)->(FieldPut(nPos, Round(nVal * nxNueva / nxVieja, 2)))
+				Else
+					(cTabela)->(FieldPut(nPos, Round(nVal * nFator, 2)))
+				EndIf
 			EndIf
 		EndIf
 

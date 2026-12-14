@@ -48,6 +48,36 @@ user function M410AGRV()
 	// intacto, sin recompilar nada. Asi el volver atras del pase sigue siendo
 	// mover un parametro.
 	If AllTrim(SuperGetMV("MV_XFLECOM", .F., "N")) == "S"
+
+		// DE PASO SE SELLA EL MODO DEL PEDIDO QUE NACE DE UNA COPIA (14/12/2026)
+		//
+		// A410Copia hereda C5_XFLEMOD del original con RegToMemory("SC5",.F.,.F.)
+		// -no aplica el X3_RELACAO-, y A468RMFUT.PRW lo copia con PonerCab. Si el
+		// original lo tenia vacio, el pedido nuevo nace vacio, y el vacio se
+		// propaga a la copia de la copia y al remito de la copia.
+		//
+		// Para FlActiv ese campo vacio es la firma del pedido anterior al pase.
+		// Un pedido nuevo con la firma equivocada quedaba a merced de lo que
+		// diga FlFleAnt() cada vez que se lo abre, y eso es fragil: alcanza con
+		// que alguien le borre el flete para que pase por viejo.
+		//
+		// Asi que si el pedido tiene flete APARTE -C5_FRETE cargado, que solo lo
+		// escribe el motor nuevo- se le pone el modo y deja de ser dudoso.
+		//
+		// SE SELLA EN "2" y no en lo que tuviera el original, porque es el valor
+		// con el que nace el campo por su X3_RELACAO y porque es lo que ya venia
+		// aplicando FlModo(): esa funcion devuelve "1" solo con un "1" explicito,
+		// asi que para el motor vacio y "2" eran lo mismo. El sellado no cambia
+		// ninguna cuenta, cambia el diagnostico.
+		//
+		// NO SE SELLA SI NO HAY FLETE: un pedido viejo con el flete adentro del
+		// precio tiene el motor apagado y C5_FRETE en cero, asi que no entra. Si
+		// entrara, la proxima modificacion le cobraria el flete otra vez.
+		If Type("M->C5_XFLEMOD") == "C" .And. Empty(AllTrim(M->C5_XFLEMOD)) .And. ;
+		   Type("M->C5_FRETE") == "N" .And. Round(M->C5_FRETE, 2) != 0
+			M->C5_XFLEMOD := "2"
+		EndIf
+
 		RestArea(aArea)
 		Return
 	EndIf

@@ -52,16 +52,46 @@ Si no se corrige, el LIBRO DE VENTAS IVA queda descuadrado contra la factura que
 se transmitio al SIAT. Un rechazo del SIAT se ve al instante; un libro fiscal con
 centavos de diferencia aparece recien en una fiscalizacion.
 
-Por eso se ESCALAN base y valor de cada impuesto por el mismo factor en que
-cambio el item:
+Por eso se arrastran base y valor de cada impuesto al nuevo importe del item.
+
+DOS METODOS   (13/12/2026)   ***LEER ANTES DE TOCAR***
+-------------------------
+ESCALAR es el de siempre (14/07/2026):
 
     nFator = nTotal / nOld
     D2_BASIMPn := Round(D2_BASIMPn * nFator, 2)
     D2_VALIMPn := Round(D2_VALIMPn * nFator, 2)
 
+Es EXACTO mientras la base SEA la mercaderia del item, y asi fue durante miles
+de facturas: en produccion, 5.233 de 5.235 facturas con base cargada la tienen
+igual al bruto al centavo, y las 2 restantes no son de redondeo.
+
+El flete rompio ese supuesto. Con flete la base pasa a ser D2_TOTAL + D2_VALFRE,
+pero nFator sale SOLO de la mercaderia: al escalar se mueve tambien el flete,
+que no cambio nada. Medido en la factura 5735 de PATAGONIA:
+
+    12.383,82 x 1,0000180546 = 12.384,04     <- lo que quedaba en el item
+    12.383,82 + 0,18         = 12.384,00     <- lo que corresponde
+
+El sobrante es el flete por (nFator - 1) y se arrastra al D2_VALIMP1, que es de
+donde sale el IVA que se CONTABILIZA (formula 063). El Libro de Ventas ya se
+corrigio en AjustaSF3() de M460FIM el 07/12; esto es el mismo arreglo en el
+item, para que el IVA contabilizado y el del libro sean el mismo numero.
+
+DELTA es el nuevo: sumar a la base la diferencia de MERCADERIA tal cual, sin
+tocar el flete, que es exactamente lo que cambio.
+
+CUANDO SE USA CADA UNO
+----------------------
+DELTA solo si el item tiene flete, seguro o gastos. En cualquier otro caso se
+escala como siempre, bit por bit: ahi escalar ya era exacto y no se toca lo que
+funciona. El camino que hoy corre en produccion -ninguna factura con flete en
+35.810- queda IDENTICO.
+
+El VALIMPn no se recalcula con la alicuota: se mueve en la MISMA proporcion en
+que cambio SU PROPIA base. Asi se conserva cualquier relacion que haya armado el
+motor fiscal (bases reducidas, ICE), que es el criterio original de este fuente.
 Las ALICUOTAS (D2_ALQIMPn) NO se tocan: son porcentajes y siguen siendo validas.
-Se escala en vez de recalcular para no asumir nada sobre como el motor fiscal
-armo cada base (bases reducidas, ICE, etc.): escalando, la relacion se conserva.
 
 DONDE DISPARA
 -------------
@@ -104,6 +134,11 @@ User Function MSD2460()
 	Local nI     := 0
 	Local nDecPrc:= 0
 	Local nImpOk := 0
+	Local nxOtros:= 0
+	Local lxDelta:= .F.
+	Local nxVieja:= 0
+	Local nxNueva:= 0
+	Local nxPos  := 0
 
 	//-----------------------------------------------------------------
 	// 0) Rutinas excluidas (MATA467N)
@@ -193,28 +228,65 @@ User Function MSD2460()
 	nFator  := nTotal / nOld
 	nDecPrc := TamSX3("D2_PRCVEN")[2]
 
+	//-----------------------------------------------------------------
+	// Que metodo corresponde (ver DOS METODOS en la cabecera del fuente).
+	// Si el item no tiene flete ni gastos, lxDelta queda falso y de aca en
+	// adelante se hace EXACTAMENTE lo mismo que se venia haciendo.
+	//-----------------------------------------------------------------
+	nxOtros := 0
+	If SD2->(FieldPos("D2_VALFRE")) > 0
+		nxOtros += SD2->D2_VALFRE
+	EndIf
+	If SD2->(FieldPos("D2_SEGURO")) > 0
+		nxOtros += SD2->D2_SEGURO
+	EndIf
+	If SD2->(FieldPos("D2_DESPESA")) > 0
+		nxOtros += SD2->D2_DESPESA
+	EndIf
+
+	lxDelta := Round(nxOtros, 2) != 0
+
 	RecLock("SD2", .F.)
 
 	SD2->D2_TOTAL  := nTotal
 	SD2->D2_PRCVEN := Round(nTotal / SD2->D2_QUANT, nDecPrc)
 
-	// Base y valor de cada impuesto, escalados. Las ALICUOTAS no se tocan.
+	// Base y valor de cada impuesto. Las ALICUOTAS no se tocan.
 	For nI := 1 To MAX_IMP
 
-		cCpo := "D2_BASIMP" + cValToChar(nI)
-		If SD2->(FieldPos(cCpo)) > 0
-			nVal := SD2->(FieldGet(SD2->(FieldPos(cCpo))))
-			If nVal != 0
-				SD2->(FieldPut(SD2->(FieldPos(cCpo)), Round(nVal * nFator, 2)))
+		nxVieja := 0
+		nxNueva := 0
+
+		cCpo  := "D2_BASIMP" + cValToChar(nI)
+		nxPos := SD2->(FieldPos(cCpo))
+
+		If nxPos > 0
+			nVal := SD2->(FieldGet(nxPos))
+			If ValType(nVal) == "N" .And. nVal != 0
+				nxVieja := nVal
+				If lxDelta
+					nxNueva := Round(nxVieja + nDif, 2)
+				Else
+					nxNueva := Round(nxVieja * nFator, 2)
+				EndIf
+				SD2->(FieldPut(nxPos, nxNueva))
 				nImpOk++
 			EndIf
 		EndIf
 
-		cCpo := "D2_VALIMP" + cValToChar(nI)
-		If SD2->(FieldPos(cCpo)) > 0
-			nVal := SD2->(FieldGet(SD2->(FieldPos(cCpo))))
-			If nVal != 0
-				SD2->(FieldPut(SD2->(FieldPos(cCpo)), Round(nVal * nFator, 2)))
+		cCpo  := "D2_VALIMP" + cValToChar(nI)
+		nxPos := SD2->(FieldPos(cCpo))
+
+		If nxPos > 0
+			nVal := SD2->(FieldGet(nxPos))
+			If ValType(nVal) == "N" .And. nVal != 0
+				If lxDelta .And. nxVieja != 0
+					// se mueve en la proporcion en que cambio SU PROPIA base
+					SD2->(FieldPut(nxPos, Round(nVal * nxNueva / nxVieja, 2)))
+				Else
+					// camino de siempre, intacto
+					SD2->(FieldPut(nxPos, Round(nVal * nFator, 2)))
+				EndIf
 			EndIf
 		EndIf
 
