@@ -608,6 +608,10 @@ Static Function FlDicVal()
 	nxRet += FlDicAnd("C6_PRCVEN" , "X3_VLDUSER", "U_FlRodPV()", "U_FlRodPV")
 	nxRet += FlDicAnd("C6_DESCONT", "X3_VLDUSER", "U_FlRodPV()", "U_FlRodPV")
 
+	// Cambio de moneda con items ya cargados (Incluir o Modificar):
+	// recalcula tarifa, flete por item, cabecera y pie en la nueva moneda.
+	nxRet += FlDicAnd("C5_MOEDA"  , "X3_VLDUSER", "U_FlRecal()", "U_FlRecal")
+
 Return nxRet
 
 //-----------------------------------------------------------------------------

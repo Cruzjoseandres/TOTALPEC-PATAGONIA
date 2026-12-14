@@ -79,6 +79,9 @@ Static Function fImpPres(aPRs)
 	Local cFilPed   := Iif(!Empty(SC5->C5_FILIAL), SC5->C5_FILIAL, xFilial("SC5"))
 	Local nxTxMoe   := 0.0
 	Local nxMercBs  := 0.0
+	Local nxBruOr   := 0.0
+	Local nxNetOr   := 0.0
+	Local nxDesBs   := 0.0
 
 	Private nPag    := 1
 	oFont10T  := TFont():New("Times New Roman",10,10,,.f.)
@@ -228,7 +231,17 @@ Static Function fImpPres(aPRs)
 		// cuenta que hace la factura (ver MSD2460). La explicacion completa esta
 		// abajo, en fImpTotales.
 		If nxTxMoe > 0
-			nxMercBs := nxMercBs + Round(Round(nPrecio * nxTxMoe, 2) * C6_QTDVEN, 2)
+			// Con descuento de linea (C6_PRUNIT > C6_PRCVEN), la factura
+			// (MATA468N + MSD2460) redondea a 2 dec. el precio de lista
+			// y resta el descuento (bruto - neto). Sin descuento, igual que antes.
+			If C6_PRUNIT > 0 .And. C6_PRUNIT > nPrecio
+				nxBruOr  := Round(C6_PRUNIT * nxTxMoe * C6_QTDVEN, 2)
+				nxNetOr  := Round(nPrecio * nxTxMoe * C6_QTDVEN, 2)
+				nxDesBs  := Round(nxBruOr - nxNetOr, 2)
+				nxMercBs := nxMercBs + Round(Round(Round(C6_PRUNIT * nxTxMoe, 2) * C6_QTDVEN, 2) - nxDesBs, 2)
+			Else
+				nxMercBs := nxMercBs + Round(Round(nPrecio * nxTxMoe, 2) * C6_QTDVEN, 2)
+			EndIf
 		EndIf
 		nSumPeso := nSumPeso + nPeso
 		nValTotQuant += C6_QTDVEN

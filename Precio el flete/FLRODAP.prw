@@ -554,7 +554,13 @@ Static Function FlRdTBs()
 	Local nxDelta  := 0
 	Local nxPosPrc := 0
 	Local nxPosQtd := 0
+	Local nxPosUni := 0
 	Local nxPrcBs  := 0
+	Local nxPrUni  := 0
+	Local nxBruOr  := 0
+	Local nxNetOr  := 0
+	Local nxDesBs  := 0
+	Local nxTotLn  := 0
 	Local nxQtd    := 0
 	Local nxUsado  := 0
 	Local nxI      := 0
@@ -577,6 +583,7 @@ Static Function FlRdTBs()
 
 		nxPosPrc := aScan(aHeader, {|x| AllTrim(x[2]) == 'C6_PRCVEN'})
 		nxPosQtd := aScan(aHeader, {|x| AllTrim(x[2]) == 'C6_QTDVEN'})
+		nxPosUni := aScan(aHeader, {|x| AllTrim(x[2]) == 'C6_PRUNIT'})
 		nxUsado  := Len(aHeader) + 1
 
 		If nxPosPrc > 0 .And. nxPosQtd > 0
@@ -595,11 +602,28 @@ Static Function FlRdTBs()
 
 				nxQtd   := aCols[nxI][nxPosQtd]
 				nxPrcBs := aCols[nxI][nxPosPrc] * nxTasa
+				nxPrUni := 0
 
-				// Se redondea el delta de CADA renglon: asi el ruido del punto
-				// flotante no se arrastra de un renglon al siguiente.
-				nxDelta += Round(Round(Round(nxPrcBs, 2) * nxQtd, 2) - ;
-				                 Round(nxPrcBs * nxQtd, 2), 2)
+				If nxPosUni > 0 .And. nxPosUni <= Len(aCols[nxI]) .And. ;
+				   ValType(aCols[nxI][nxPosUni]) == 'N'
+					nxPrUni := aCols[nxI][nxPosUni]
+				EndIf
+
+				// Con descuento de linea (C6_PRUNIT > C6_PRCVEN), la factura
+				// (MATA468N + MSD2460) redondea a 2 dec. el precio de lista
+				// y resta el descuento (bruto - neto). Sin descuento, igual que antes.
+				If nxPrUni > 0 .And. nxPrUni > aCols[nxI][nxPosPrc]
+					nxBruOr := Round(nxPrUni * nxTasa * nxQtd, 2)
+					nxNetOr := Round(nxPrcBs * nxQtd, 2)
+					nxDesBs := Round(nxBruOr - nxNetOr, 2)
+					nxTotLn := Round(Round(Round(nxPrUni * nxTasa, 2) * nxQtd, 2) - nxDesBs, 2)
+					nxDelta += Round(nxTotLn - nxNetOr, 2)
+				Else
+					// Se redondea el delta de CADA renglon: asi el ruido del punto
+					// flotante no se arrastra de un renglon al siguiente.
+					nxDelta += Round(Round(Round(nxPrcBs, 2) * nxQtd, 2) - ;
+					                 Round(nxPrcBs * nxQtd, 2), 2)
+				EndIf
 
 			Next nxI
 

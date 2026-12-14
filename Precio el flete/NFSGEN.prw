@@ -273,9 +273,12 @@ Return cxNum
 //-----------------------------------------------------------------------------
 Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 
-	Local nxMerc := 0
-	Local nxTot  := 0
-	Local axSC6  := Nil
+	Local nxMerc  := 0
+	Local nxTot   := 0
+	Local nxBruOr := 0
+	Local nxNetOr := 0
+	Local nxDesBs := 0
+	Local axSC6   := Nil
 
 	If Select('SC6') == 0
 		ConOut('[NFSGEN] SC6 cerrada. No se puede calcular el total del pedido.')
@@ -298,8 +301,18 @@ Static Function NFGPrTot(cxPed, nxMoe, nxTasa)
 			// C6_PRCVEN y C6_VALOR ya incluyen el descuento de item (C6_VALDESC):
 			// no se vuelve a restar para evitar doble descuento.
 			If nxMoe > 1 .And. nxTasa > 0
-				// El unitario YA redondeado a 2, como en la factura
-				nxMerc += Round(Round(SC6->C6_PRCVEN * nxTasa, 2) * SC6->C6_QTDVEN, 2)
+				// Con descuento de linea (C6_PRUNIT > C6_PRCVEN), la factura
+				// (MATA468N + MSD2460) redondea a 2 dec. el precio de lista
+				// y resta el descuento (bruto - neto). Sin descuento, igual que antes.
+				If SC6->C6_PRUNIT > 0 .And. SC6->C6_PRUNIT > SC6->C6_PRCVEN
+					nxBruOr := Round(SC6->C6_PRUNIT * nxTasa * SC6->C6_QTDVEN, 2)
+					nxNetOr := Round(SC6->C6_PRCVEN * nxTasa * SC6->C6_QTDVEN, 2)
+					nxDesBs := Round(nxBruOr - nxNetOr, 2)
+					nxMerc  += Round(Round(Round(SC6->C6_PRUNIT * nxTasa, 2) * SC6->C6_QTDVEN, 2) - nxDesBs, 2)
+				Else
+					// El unitario YA redondeado a 2, como en la factura
+					nxMerc += Round(Round(SC6->C6_PRCVEN * nxTasa, 2) * SC6->C6_QTDVEN, 2)
+				EndIf
 			Else
 				nxMerc += SC6->C6_VALOR
 			EndIf
